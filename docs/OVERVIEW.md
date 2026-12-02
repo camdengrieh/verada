@@ -2,7 +2,8 @@
 
 A map of the code that is not a smart contract: the web app, the component library, the SDK and its
 swap engine, the indexer API, and how to run all of it on one machine. For the contracts and the
-protocol rules, read [ARCHITECTURE.md](ARCHITECTURE.md). For what the swap engine does in detail, read
+protocol rules, read [ARCHITECTURE.md](ARCHITECTURE.md); for how the same code runs on Ethereum and Base,
+[BASE.md](BASE.md). For what the swap engine does in detail, read
 [SWAP.md](SWAP.md); for what each component can see about a user, [PRIVACY.md](PRIVACY.md). This page
 links to both and does not repeat them.
 
@@ -14,14 +15,15 @@ links to both and does not repeat them.
    ┌──────────────────────┼───────────────────────────────┐
    │ private RPC          │ HTTPS GET                     │ HTTPS POST
    ▼ (public-scope and    ▼                               ▼
- Ethereum mainnet     services/indexer                services/publisher
+ Ethereum or Base     services/indexer                services/publisher
  (wallet txs go       (Ponder + /api/*)               (logo/metadata uploads, tally
   through the wallet)  reads contract events           keeper, Arkiv mirror, x402
                                                        facilitator)
 ```
 
 There is no application server. The only always-on read path is the indexer; the browser falls back
-to direct chain reads when it is down.
+to direct chain reads when it is down. A site build and an indexer each serve one chain (Ethereum or
+Base); see [BASE.md](BASE.md).
 
 ## Workspaces
 
@@ -30,11 +32,12 @@ to direct chain reads when it is down.
 | `apps/web` | `@varada/web` | Next.js static export. Pages, hooks, data clients, wallet. [README](../apps/web/README.md) |
 | `packages/ui` | `@varada/ui` | Component library and design tokens. [README](../packages/ui/README.md) |
 | `packages/sdk` | `@varada/sdk` | ABIs, addresses, fee and ballot math, ENS and Swarm helpers, the swap engine (`src/swap`). TypeScript source, no build step |
-| `services/indexer` | `@varada/indexer` | Ponder indexer and the read-only `/api/*` layer. [README](../services/indexer/README.md) |
-| `services/publisher` | `@varada/publisher` | Uploads to Swarm, tally keeper, Arkiv mirror, x402 facilitator. [README](../services/publisher/README.md) |
+| `services/indexer` | `@varada/indexer` | Ponder indexer (one chain per process) and the read-only `/api/*` layer. [README](../services/indexer/README.md) |
+| `services/publisher` | `@varada/publisher` | Uploads to Swarm, tally keeper (Zama on Ethereum, Noir on Base), Arkiv mirror, x402 facilitator. [README](../services/publisher/README.md) |
 | `packages/publish` | `@varada/publish` | Release tooling: validate, upload and ENS contenthash for the static export. [README](../packages/publish/README.md) |
 | `packages/cause-catalog`, `packages/curator`, `packages/endaoment-client`, `packages/arkiv-registry` | | Catalogue builder, curator agent CLI, Endaoment client, Arkiv schemas |
 | `contracts` | | Foundry project |
+| `circuits` | | Noir circuits of the Base voting scheme (ballot, tally) |
 | `infra` | `@varada/infra` | AWS CDK app (indexer, Bee gateway, publisher) |
 
 ## App shell (`apps/web`)
@@ -232,5 +235,6 @@ Each workspace also has its own `typecheck`, `test` and, for the web app, `lint`
 `packages/publish` validates the export, uploads it to Swarm and prints the ENS contenthash
 calldata; it is dry-run by default and never signs. The runbook, including the Swarm feed that keeps
 one stable contenthash for `varada.eth` and every `<label>.varada.eth`, is in its
-[README](../packages/publish/README.md). Environment variables for every component:
+[README](../packages/publish/README.md). `release --chain 1|8453` builds the site for one chain
+([BASE.md](BASE.md#one-chain-per-site-build)). Environment variables for every component:
 [ENV.md](ENV.md).

@@ -5,10 +5,11 @@ description: The exact command sequence, checklist, pause and rollback procedure
 
 # Deploying to Ethereum mainnet
 
-Varada runs on two production chains: Ethereum mainnet (the original deployment, Zama voting, kept
-as it is) and **Base (8453), the production chain from now on, with Noir voting**. This page is the
-Ethereum deployment; the Base go-live is [Base production](#base-production-8453). Every deployment
-is rehearsed first on a fork of its chain, with the same scripts.
+Varada runs on two production chains: **Ethereum mainnet (1)**, the original deployment with Zama
+voting, and **Base (8453)** with Noir voting. Both have their own deployment record, services and
+keeper; [Ethereum and Base](BASE.md) explains what differs. This page is the Ethereum deployment; the
+Base go-live is [Base production](#base-production-8453). Every deployment is rehearsed first on a
+fork of its chain, with the same scripts.
 
 > **This deployment has no third-party audit.** It ships on the team's own AI-assisted reviews only
 > ([Security and audit coverage](SECURITY.md)), the mainnet-fork test suites, and the rehearsal

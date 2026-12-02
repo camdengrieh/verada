@@ -46,9 +46,10 @@ Where to read next:
 - [`docs/SWAP.md`](docs/SWAP.md): routing, quotes, fees and execution of a trade.
 - [`docs/PRIVACY.md`](docs/PRIVACY.md): what each component can see about a user.
 - [`docs/ENV.md`](docs/ENV.md): environment variables and `config.json`, by component.
+- [`docs/BASE.md`](docs/BASE.md): running on Ethereum and Base: what differs per chain and how a site build picks one.
 
 Security reviews, their coverage, every finding and its status: [`docs/SECURITY.md`](docs/SECURITY.md).
-Deploying to Ethereum mainnet (rehearsal, broadcast, owner setup): [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
+Deploying to Ethereum mainnet and Base (rehearsal, broadcast, owner setup, the Base go-live): [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
 The contracts have not had an independent human audit.
 
 ## Chains and voting

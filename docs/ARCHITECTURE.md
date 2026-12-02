@@ -47,7 +47,8 @@ trading, [SWAP.md](SWAP.md); for what each part can see, [PRIVACY.md](PRIVACY.md
 | `TokenProfileRegistry` | Per-token profile: ENS label, controller and editor roles, text records, logo reference, suppression flag, and the cause focus (category and region masks, written once at launch). Factory-written at launch; the takeover governor may replace a controller. |
 | `VaradaResolver` | Stateless ENSIP-10 wildcard resolver for `varada.eth`: answers `addr`, `text`, `contenthash` for every `<label>.varada.eth` from the registry, and for `agent.varada.eth` and every `<label>.agent.varada.eth` from `CuratorRegistry`. |
 | `TakeoverGovernor` | Community takeover votes that replace a token's profile controller. |
-| `ZamaVotingScheme` | `IVotingScheme` implementation that hides ballot choices with Zama FHEVM and reveals only aggregates. |
+| `ZamaVotingScheme` | `IVotingScheme` implementation that hides ballot choices with Zama FHEVM and reveals only aggregates. Ethereum. |
+| `NoirVotingScheme` | `IVotingScheme` implementation for Base, where Zama does not run. Ballots are encrypted in the browser to a registered decryptor key and chained by `NoirBallotChain`; a keeper decrypts and submits a batched Noir tally proof that the generated verifier checks on chain. One keeper holds the key (a Shamir 2-of-3 backup protects against losing it). Design: [noir-voting-scheme.md](design/noir-voting-scheme.md). |
 | `VaradaHook` | Uniswap v4 hook. Sets the dynamic fee (base fee plus a decaying anti-sniper surcharge) and routes collected fees to the fee vault. |
 | `VaradaLpLocker` | Holds liquidity position NFTs permanently. Principal can never be withdrawn; only accrued fees are collected and forwarded to the fee vault. |
 | `FeeVault` | Splits incoming fees between platform and cause pool; tracks balances per token; releases a token's cause pool for an epoch once a winner exists. |
@@ -271,8 +272,9 @@ This is the weekly mode; the live counterpart is [Live rotation governance](#liv
   without a decrypted tally, the card offers "Give this week to <default charity>" and says that
   the votes will not be counted. It shows the oldest week with a step to send, before any week that
   waits or is blocked.
-- The scheme is pluggable per governor. Interfold (CRISP) or a self-hosted Noir/Barretenberg scheme
-  can replace Zama without changing the governors.
+- The scheme is pluggable per governor: Ethereum deployments use `ZamaVotingScheme`, Base uses
+  `NoirVotingScheme` ([BASE.md](BASE.md)). Interfold (CRISP) or another scheme can replace either
+  without changing the governors.
 
 ### Community takeover
 
@@ -305,8 +307,9 @@ and the agent vaults' `Donated`/`Given`.
 
 - **Trust-minimised private voting**: Zama's threshold KMS is the day-zero trust anchor. Interfold's
   CRISP (bonded ciphernode network) is the intended replacement once its voting program reaches
-  mainnet; a self-hosted Noir/Barretenberg scheme (exponential ElGamal ballots, k-of-n committee
-  decryption) was researched as the fallback. Both plug into `IVotingScheme`.
+  mainnet. On Base, `NoirVotingScheme` already runs with one keeper holding the decryptor key; k-of-n
+  committee decryption of that scheme (design work package WP7) is not built. Every scheme plugs into
+  `IVotingScheme`.
 - **Private donations** are deferred. `IPrivateDonationAdapter` defines the shielded send route, with
   no implementation yet. Donations currently go directly to the cause payout address.
 - **Arkiv mainnet**: the mirror runs against the Rabdi testnet until Arkiv ships a mainnet.
@@ -431,7 +434,8 @@ conversion failed -> heldRaw[token][activeCause] --retryHeld--> FeeConsolidator 
   that no amount of dust pushes a ballot past the block gas limit, anyone can run the scan ahead
   in chunks with `advanceHoldScan`; the progress is cached per window (a past window never
   changes) and the ballot then reads only what is left.
-- Privacy: polls run on the same pluggable `IVotingScheme` (`ZamaVotingScheme`), but are closed
+- Privacy: polls run on the same pluggable `IVotingScheme` (`ZamaVotingScheme` on Ethereum; Base uses
+  `NoirVotingScheme`, see [BASE.md](BASE.md)), but are closed
   with `requestOutcome`, which computes the argmax under FHE and makes only the winning option index
   publicly decryptable. Per-option tallies are never decrypted: in small polls whose voters and
   weights are public, they would give individual choices away.

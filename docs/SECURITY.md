@@ -50,6 +50,10 @@ that means. It does not claim more than the rest of this page shows.
   (`19b050a`, `e3b7d39`, `c1d3c4c`); [Chapter 5](chapters/05-quote-assets-pricing-and-routing.md) records it.
   The same holds for the v3 and v2 swap engine and the Ondo reference pricing, which are off-chain or
   display code.
+- **The Base deployment and the Noir voting scheme.** Reviews 1 to 3 ran before that work: they do not
+  cover `NoirVotingScheme`, `NoirBallotChain`, the Noir circuits, the Noir tally keeper, the browser
+  ballot builder, or the Base routes and org-id overrides. There is no audit of them yet; see
+  [Ethereum and Base](BASE.md#trust-and-audit-status).
 - Everything listed under [Not yet covered](#not-yet-covered).
 
 ### Mitigations that exist in the code
@@ -290,6 +294,9 @@ These are tracked as engineering work.
   invariant fuzzing campaign (Echidna or Medusa).
 - **Off-chain code was out of scope for the security review:** the publisher keeper, the indexer, the
   SDK, the web app and the curator agents. Their tests ran, but no security review covered them.
+- **The Noir voting scheme (Base) has no independent audit.** One keeper holds its decryptor key and can
+  read ballots; the design lists the audit preparation as work package WP9
+  ([design](design/noir-voting-scheme.md)).
 - **Dependencies were trusted, not reviewed:** Uniswap v4 core and periphery, OpenZeppelin, the Zama
   FHEVM contracts, Endaoment, ENS and the ERC-8004 registry.
 

@@ -99,6 +99,7 @@ build-time defaults from `NEXT_PUBLIC_*` (see `.env.example`). Public values onl
 ```json
 {
   "chainId": 1,
+  "votingScheme": "zama",
   "indexerUrls": ["https://indexer-a.example", "https://indexer-b.example"],
   "rpcUrl": "https://...", "factoryAddress": "0x...", "factoryDeployBlock": 0,
   "vaultAddress": "0x...", "governorAddress": "0x...", "donationDistributorAddress": "0x...",
@@ -119,10 +120,13 @@ Also accepted: `walletConnectProjectId` and `privateRpc` (`network`, `rpcUrls`, 
 | `swarmGatewayUrl` | `SWARM_GATEWAY_URL` | Public Swarm read gateway; logos load from `<base>/bzz/<logoRef>/` |
 | `ensParentName` | `ENS_PARENT_NAME` | Parent name (default `varada.eth`): `<label>.<parent>` names and hostname routing |
 | `profileRegistryAddress` | `PROFILE_REGISTRY_ADDRESS` | `TokenProfileRegistry`: label availability, profile fallback reads, profile edits |
-| `votingSchemeAddress` | `VOTING_SCHEME_ADDRESS` | `ZamaVotingScheme`: ballots are sent here (an opened poll's own scheme wins) |
+| `chainId` | `CHAIN_ID` | The chain this build serves: `1` (Ethereum) or `8453` (Base); decides the addresses, the explorer, the public RPCs and the default voting scheme. One build serves one chain ([BASE.md](../../docs/BASE.md#one-chain-per-site-build)) |
+| `votingScheme` | `VOTING_SCHEME` | `zama` (Ethereum) or `noir` (Base); defaults to the chain's scheme |
+| `noirBallotProof` | `NOIR_BALLOT_PROOF` | Noir only: also prove the ballot circuit in the browser as a local self-check (default on; `false` skips the prover download) |
+| `votingSchemeAddress` | `VOTING_SCHEME_ADDRESS` | `ZamaVotingScheme` on Ethereum, `NoirVotingScheme` on Base: ballots are sent here (an opened poll's own scheme wins) |
 | `takeoverGovernorAddress` | `TAKEOVER_GOVERNOR_ADDRESS` | `TakeoverGovernor`: the takeover panel |
 | `donationDistributorAddress` | `DONATION_DISTRIBUTOR_ADDRESS` | `DonationDistributor`: with `vaultAddress` (the `FeeVault`) and `governorAddress`, the token page's "Send this epoch's donation" card; hidden when any is unset |
-| `zamaRelayerUrl` | `ZAMA_RELAYER_URL` | Optional relayer override; otherwise the SDK's preset for the chain |
+| `zamaRelayerUrl` | `ZAMA_RELAYER_URL` | Ethereum only. Optional relayer override; otherwise the SDK's preset for the chain. Base has no relayer |
 | (build time only) | `DEV_PLAIN_BALLOTS` | `true` sends plaintext ballots to the mock scheme. Development only; `config.json` cannot set it |
 
 All values are zod-validated; an invalid or missing file falls back to the defaults. `public/config.json`
@@ -219,7 +223,11 @@ scheme reads through the public-scope private RPC.
 ## Voting
 
 Ballots go to the voting scheme, sent by the voter: `castBallot(governor, token, scope, ballot)`, where
-`scope` is the epoch (epoch governor) or the proposal id (takeover governor).
+`scope` is the epoch (epoch governor) or the proposal id (takeover governor). The adapter follows the
+chain's scheme (`votingScheme`): Zama FHE on Ethereum, Noir on Base ([BASE.md](../../docs/BASE.md)). The
+choice never leaves the browser in clear on either.
+
+### Ethereum: Zama
 
 - `src/lib/ballot.ts` lazily imports `@zama-fhe/sdk` (dynamic `import()`, so pages that never vote do not
   load it) and builds a read-only SDK: `createConfig({ chains: [mainnet preset with
@@ -240,9 +248,24 @@ Ballots go to the voting scheme, sent by the voter: `castBallot(governor, token,
   `zamaRelayerUrl`), which therefore sees the IP, the scheme and the voter address (both public in the
   transaction moments later), never the choice. This is a direct third-party request, like the wallet's
   own RPC: point `zamaRelayerUrl` at an operator proxy to avoid it.
-- `VoteAdapter` (`src/lib/vote-adapter.ts`) keeps the seam: `zamaVoteAdapter` (default) and, only when the
+- `VoteAdapter` (`src/lib/vote-adapter.ts`) keeps the seam: `zamaVoteAdapter` (Ethereum), `noirVoteAdapter` (Base,
+  below) and, only when the
   build sets `NEXT_PUBLIC_DEV_PLAIN_BALLOTS=true`, `plainVoteAdapter` (`encodePlainBallot`) for the mock
   scheme, marked as not private in the UI.
+
+### Base: Noir
+
+- `noirVoteAdapter` encrypts the choice in the browser to the poll's pinned decryptor key, bound to the
+  poll and to the voter, by executing the ballot circuit in a Web Worker (`src/lib/noir/`: worker,
+  builder, client, protocol). There is no relayer.
+- The only network access is two reads of the poll (its id and its pinned key), through the private RPC.
+  Neither read is trusted on its own: the poll's scheme must be the scheme in the build's bundled
+  deployment record and the pinned key one of the keys that record lists for its id, or no ballot is built.
+- With `noirBallotProof` (default on) the worker also proves the ballot circuit locally, as a
+  self-check; the proof is never sent. The circuit, its SRS slice and noir_js load on the first ballot
+  only (about 9 MB, about 5 MB gzipped), so pages that never vote do not fetch them.
+- What the user signs is the `castBallot` transaction. One keeper holds the decryption key and can read
+  ballots ([NOIR_KEY_CEREMONY.md](../../docs/NOIR_KEY_CEREMONY.md)).
 
 ## Hostname routing
 

@@ -7,6 +7,11 @@ Code: `packages/sdk/src/swap` (no React, no network assumptions beyond a viem-st
 `apps/web/src/lib/swap` (app glue), `apps/web/src/hooks/use-swap*.ts(x)` (hooks) and
 `apps/web/src/components/swap` (`ConnectedTradePanel`).
 
+The engine runs on Ethereum and Base. It takes the chain's third-party addresses and hub assets from the
+SDK (`externalAddressesOf`, `swapEnvironmentOf`), which the app selects with `apps/web/src/lib/app-chain.ts`;
+on Base the on-chain quote routes are the v3-hop routes in `contracts/script/config/base-routes.json`
+([BASE.md](BASE.md)). The measurements and fork results below are Ethereum mainnet.
+
 ## Pools
 
 Every Varada token has one pool: the token against its quote asset (any registry-listed asset: WETH, other liquid crypto, or an Ondo token), dynamic

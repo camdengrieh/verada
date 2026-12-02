@@ -17,6 +17,17 @@ Deploy order (CDK resolves it): `Network` -> `Data` -> `Indexer`, `Network` -> `
 | Publisher | ECR repository and a Fargate service (0.5 vCPU / 1 GiB, `desiredCount` 1) for `services/publisher` on port 42070, health `GET /health`, behind a public ALB with HTTPS and an HTTP-to-HTTPS redirect. Secrets from `varada/<env>/publisher`. Reads postage batch status from Bee at `BEE_STAMPS_URL=http://bee.varada-<env>.local:1633`; receives the chain values (`EPOCH_GOVERNOR_ADDRESS`, `VOTING_SCHEME_ADDRESS`, `TAKEOVER_GOVERNOR_ADDRESS`, `ROTATION_GOVERNOR_ADDRESS` when set, `FACTORY_ADDRESS`, `START_BLOCK` and the same block as `FACTORY_DEPLOY_BLOCK`), `CHAIN_ID=1`, and the keeper/Arkiv flags below. The tally keeper is off and dry-run by default |
 | Observability | KMS-encrypted SNS topic (optional email), alarms (unhealthy/no healthy targets, target 5xx, service CPU/memory, DB CPU/connections, plus free storage on RDS; for Swarm and Publisher: unhealthy targets, no running task, target 5xx, memory; for the publisher log: `postage batch needs attention` warnings and tally keeper errors) and a dashboard |
 
+## Base (8453) services
+
+The stacks above describe the Ethereum services. Base gets separate services next to them, cloned from
+the live mainnet task definitions by `scripts/base-rollout.mjs` (`indexer` and `publisher`; `--dry-run`
+makes no AWS, docker or chain call): `Varada-dev-Indexer-Base` (`CHAIN_ID=8453`, its own
+`varada_base_<tag>` schema in the same database, its own target group, ALB rule and CloudFront
+distribution) and `Varada-dev-Publisher-Base` (the Noir tally keeper only, no inbound traffic). The
+live mainnet services are hand-registered task definitions: never `cdk deploy` over them, because the
+CDK path drops the baked catalogue. Runbook, secrets and rollback:
+[docs/DEPLOYMENT.md](../docs/DEPLOYMENT.md#base-production-8453).
+
 ## Context values
 
 No account ids, regions or secrets are in code. Pass with `-c key=value` or put them in `cdk.context.json` (git-ignored).
