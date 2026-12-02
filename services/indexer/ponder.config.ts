@@ -13,6 +13,7 @@ import {
   LiveDonationVaultAbi,
   QuoteRegistryAbi,
   RotationGovernorAbi,
+  NoirVotingSchemeAbi,
   TakeoverGovernorAbi,
   TokenProfileRegistryAbi,
   VaradaFactoryAbi,
@@ -20,83 +21,79 @@ import {
   ZamaVotingSchemeAbi,
   VaradaTokenAbi,
 } from "./src/abis";
-import { POOL_MANAGER } from "./src/pool-manager";
-import { MAINNET_CHAIN_ID, readEnv } from "./src/env";
+import { readEnv } from "./src/env";
 
+// One production chain per process: `CHAIN_ID` (1 Ethereum, 8453 Base), its RPC from
+// `PONDER_RPC_URL_<id>`, its contracts from the bundled deployment record or the `*_ADDRESS`
+// variables (see src/env.ts). The chain key is `mainnet` on Ethereum and `base` on Base (it names
+// the chain in `/status`); nothing else depends on it.
 const env = readEnv(process.env);
+const chain: string = env.chainName;
 
 export default createConfig({
   chains: {
-    mainnet: { id: MAINNET_CHAIN_ID, rpc: env.rpcUrls.length === 1 ? env.rpcUrls[0] : env.rpcUrls },
+    [chain]: {
+      id: env.chainId,
+      rpc: env.rpcUrls.length === 1 ? env.rpcUrls[0] : env.rpcUrls,
+      ...(env.ethGetLogsBlockRange ? { ethGetLogsBlockRange: env.ethGetLogsBlockRange } : {}),
+      ...(env.pollingInterval ? { pollingInterval: env.pollingInterval } : {}),
+    },
   },
   contracts: {
     Factory: {
       abi: VaradaFactoryAbi,
-      chain: "mainnet",
+      chain,
       address: env.factory,
       startBlock: env.startBlock,
     },
-    // Every Varada token (child of the factory's `TokenCreated`): all transfers, for holder balances.
+    // Every Varada token (child of the factory's `TokenCreated`): all transfers, for holder balances,
+    // and trades from the receipts of transfers into or out of the PoolManager. (Ponder keeps one
+    // filter per event selector, so a `from: PoolManager` + `to: PoolManager` filter pair on one
+    // source silently dropped the `from` side: every buy went unindexed.)
     VaradaToken: {
       abi: VaradaTokenAbi,
-      chain: "mainnet",
+      chain,
       address: factory({
         address: env.factory,
         event: getAbiItem({ abi: VaradaFactoryAbi, name: "TokenCreated" }),
         parameter: "token",
       }),
-      startBlock: env.startBlock,
-    },
-    // The same tokens, only transfers into or out of the PoolManager. The handler reads those
-    // transactions' receipts; their PoolManager `Swap` logs are the trades.
-    VaradaTokenPool: {
-      abi: VaradaTokenAbi,
-      chain: "mainnet",
-      address: factory({
-        address: env.factory,
-        event: getAbiItem({ abi: VaradaFactoryAbi, name: "TokenCreated" }),
-        parameter: "token",
-      }),
-      filter: [
-        { event: "Transfer", args: { from: POOL_MANAGER } },
-        { event: "Transfer", args: { to: POOL_MANAGER } },
-      ],
       startBlock: env.startBlock,
     },
     FeeVault: {
       abi: FeeVaultAbi,
-      chain: "mainnet",
+      chain,
       address: env.feeVault,
       startBlock: env.startBlock,
     },
     FeeConsolidator: {
       abi: FeeConsolidatorAbi,
-      chain: "mainnet",
+      chain,
       address: env.feeConsolidator,
       startBlock: env.startBlock,
     },
     QuoteRegistry: {
       abi: QuoteRegistryAbi,
-      chain: "mainnet",
+      chain,
       address: env.quoteRegistry,
       startBlock: env.startBlock,
     },
     CauseRegistry: {
       abi: CauseRegistryAbi,
-      chain: "mainnet",
+      chain,
       address: env.causeRegistry,
       startBlock: env.startBlock,
     },
     CuratorRegistry: {
       abi: CuratorRegistryAbi,
-      chain: "mainnet",
+      chain,
       address: env.curatorRegistry,
       startBlock: env.startBlock,
     },
     // One vault per curator agent, created by `registerAgent`.
     AgentVault: {
       abi: AgentVaultAbi,
-      chain: "mainnet",
+      chain,
       address: factory({
         address: env.curatorRegistry,
         event: getAbiItem({ abi: CuratorRegistryAbi, name: "AgentRegistered" }),
@@ -106,38 +103,45 @@ export default createConfig({
     },
     CauseCatalog: {
       abi: CauseCatalogAbi,
-      chain: "mainnet",
+      chain,
       address: env.causeCatalog,
       startBlock: env.startBlock,
     },
     EpochGovernor: {
       abi: EpochGovernorAbi,
-      chain: "mainnet",
+      chain,
       address: env.epochGovernor,
       startBlock: env.startBlock,
     },
     DonationDistributor: {
       abi: DonationDistributorAbi,
-      chain: "mainnet",
+      chain,
       address: env.donationDistributor,
       startBlock: env.startBlock,
     },
     TokenProfileRegistry: {
       abi: TokenProfileRegistryAbi,
-      chain: "mainnet",
+      chain,
       address: env.tokenRegistry,
       startBlock: env.startBlock,
     },
-    // Ballots for both governors go through the scheme; a replacement scheme needs its own entry.
+    // Ballots for both governors go through the scheme. Both entries name the same address; only
+    // the one of the chain's scheme kind gets handlers (src/index.ts), so only it is fetched.
     ZamaVotingScheme: {
       abi: ZamaVotingSchemeAbi,
-      chain: "mainnet",
+      chain,
+      address: env.votingScheme,
+      startBlock: env.startBlock,
+    },
+    NoirVotingScheme: {
+      abi: NoirVotingSchemeAbi,
+      chain,
       address: env.votingScheme,
       startBlock: env.startBlock,
     },
     TakeoverGovernor: {
       abi: TakeoverGovernorAbi,
-      chain: "mainnet",
+      chain,
       address: env.takeoverGovernor,
       startBlock: env.startBlock,
     },
@@ -145,7 +149,7 @@ export default createConfig({
     // `LiveModeConfigured`, so nothing is indexed for them until live mode is enabled.
     VaradaLiveHook: {
       abi: VaradaLiveHookAbi,
-      chain: "mainnet",
+      chain,
       address: factory({
         address: env.factory,
         event: getAbiItem({ abi: VaradaFactoryAbi, name: "LiveModeConfigured" }),
@@ -155,7 +159,7 @@ export default createConfig({
     },
     LiveDonationVault: {
       abi: LiveDonationVaultAbi,
-      chain: "mainnet",
+      chain,
       address: factory({
         address: env.factory,
         event: getAbiItem({ abi: VaradaFactoryAbi, name: "LiveModeConfigured" }),
@@ -168,13 +172,13 @@ export default createConfig({
     // `orgId()` maps back to it through the OrgFundFactory), so a look-alike event is ignored.
     EndaomentOrg: {
       abi: EndaomentEntityAbi,
-      chain: "mainnet",
+      chain,
       startBlock: env.endaomentStartBlock,
     },
     // Optional (ROTATION_GOVERNOR_ADDRESS); the zero address indexes nothing.
     RotationGovernor: {
       abi: RotationGovernorAbi,
-      chain: "mainnet",
+      chain,
       address: env.rotationGovernor,
       startBlock: env.startBlock,
     },

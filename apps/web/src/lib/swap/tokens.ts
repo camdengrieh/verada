@@ -12,6 +12,7 @@ import {
   type VaradaMarketToken,
   type VaradaMode,
 } from "@varada/sdk";
+import { appHubs, routingFor } from "../app-chain";
 import type { AppConfig } from "../config";
 import type { IndexerClient } from "../indexer";
 
@@ -29,7 +30,8 @@ export interface TradeTokenInput {
   label?: string;
 }
 
-const KNOWN = new Map<string, SwapAsset>([...DEFAULT_HUBS].map((a) => [a.address.toLowerCase(), a]));
+// The hubs of every chain the app runs on (their addresses differ), so a lookup needs no chain.
+const KNOWN = new Map<string, SwapAsset>([...DEFAULT_HUBS, ...(routingFor(8453).hubs ?? [])].map((a) => [a.address.toLowerCase(), a]));
 
 /** Symbol and decimals of an asset address without a network read when it is a known hub or Ondo token. */
 export function knownAsset(address: string): SwapAsset | null {
@@ -45,7 +47,7 @@ export function knownAsset(address: string): SwapAsset | null {
  * `extra` assets (the quote registry's allowlisted ones), without duplicates.
  */
 export function tradeAssets(quote: SwapAsset, extra: readonly SwapAsset[] = []): SwapAsset[] {
-  const list = [...DEFAULT_HUBS];
+  const list = [...appHubs(DEFAULT_HUBS)];
   for (const a of [quote, ...extra]) if (!list.some((x) => x.address.toLowerCase() === a.address.toLowerCase())) list.push(a);
   return list;
 }

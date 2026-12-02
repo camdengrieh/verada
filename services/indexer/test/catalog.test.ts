@@ -1,10 +1,10 @@
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildCatalog, verifyEntryProof, writeCatalog, type HarvestedOrg } from "@varada/cause-catalog";
-import { describe, expect, it } from "vitest";
+import { buildCatalog, CATALOG_FILES, verifyEntryProof, writeCatalog, type BuiltCatalog, type HarvestedOrg } from "@varada/cause-catalog";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ActivityBus } from "../src/api/bus";
-import { catalogStoreOf, createCatalogStore } from "../src/api/catalog";
+import { catalogRetryDelay, catalogStoreOf, createCatalogStore } from "../src/api/catalog";
 import { readApiConfig } from "../src/api/config";
 import { createApi } from "../src/api/routes";
 import { fixtureRepo } from "./api.fixtures";
@@ -119,6 +119,23 @@ describe("catalogue API", () => {
     expect(food).not.toHaveProperty("ethOrgId");
   });
 
+  it("gives each org the org id of the indexed chain (Base orgs can differ from Ethereum's)", async () => {
+    const ETH_ID = `0x${"ab".repeat(32)}`;
+    const BASE_ID = `0x${"cd".repeat(32)}`;
+    const named = {
+      ...catalog,
+      orgs: catalog.orgs.map((o, i) =>
+        i === 2
+          ? { ...o, label: "rhino-rescue", chains: [{ chainId: 1, orgId: ETH_ID, source: "default" }, { chainId: 8453, orgId: BASE_ID, source: "override" }] }
+          : o,
+      ),
+    };
+    const onBase = (await json(mkApp(catalogStoreOf(named as typeof catalog, 8453)), "/api/catalog/search?q=rhino-rescue")).body.items[0];
+    expect(onBase).toMatchObject({ ethOrgId: ETH_ID, chainOrgId: BASE_ID });
+    const onEth = (await json(mkApp(catalogStoreOf(named as typeof catalog)), "/api/catalog/search?q=rhino-rescue")).body.items[0];
+    expect(onEth).toMatchObject({ ethOrgId: ETH_ID, chainOrgId: ETH_ID });
+  });
+
   it("names catalogue orgs by cause id", async () => {
     const app = mkApp();
     const ids = catalog.orgs.slice(0, 2).map((o) => o.causeId);
@@ -174,5 +191,226 @@ describe("catalogue API", () => {
     const missing = createCatalogStore(join(dir, "missing"), { log: () => {} });
     await missing.ready;
     expect(missing.catalog()).toBeNull();
+    missing.stop();
+  });
+});
+
+describe("catalogue load retry", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** The published files of `c`, served by a fake gateway that answers 500 while `failures()` is true. */
+  const gateway = async (c: BuiltCatalog, failures: () => boolean) => {
+    const dir = await mkdtemp(join(tmpdir(), "catalog-gw-"));
+    await writeCatalog(dir, c);
+    const files = new Map<string, string>();
+    for (const name of Object.values(CATALOG_FILES)) {
+      try {
+        files.set(name, await readFile(join(dir, name), "utf8"));
+      } catch {
+        // optional file (labels) not written for this build
+      }
+    }
+    const calls: string[] = [];
+    const fetchFn = (async (url: string) => {
+      calls.push(url);
+      const name = url.split("/").pop()!;
+      if (failures()) return { ok: false, status: 500, text: async () => "boom" };
+      const body = files.get(name);
+      return body === undefined ? { ok: false, status: 404, text: async () => "" } : { ok: true, status: 200, text: async () => body };
+    }) as unknown as typeof fetch;
+    return { fetchFn, calls };
+  };
+
+  it("backs off 15 s doubling to a 10 min cap, without jitter", () => {
+    expect([1, 2, 3, 4, 5, 6, 7, 50, 5000].map((n) => catalogRetryDelay(n))).toEqual([
+      15_000, 30_000, 60_000, 120_000, 240_000, 480_000, 600_000, 600_000, 600_000,
+    ]);
+  });
+
+  it("retries a failed load until it succeeds, then serves the routes", async () => {
+    vi.useFakeTimers();
+    let failing = true;
+    const { fetchFn, calls } = await gateway(catalog, () => failing);
+    const logs: string[] = [];
+    const store = createCatalogStore("https://gw.test/bzz/abc/", { fetch: fetchFn, log: (m) => logs.push(m) });
+    const app = mkApp(store);
+    await store.ready; // first attempt failed; ready does not wait for retries
+    expect(store.catalog()).toBeNull();
+    expect((await json(app, "/api/catalog")).status).toBe(503);
+
+    await vi.advanceTimersByTimeAsync(15_000); // second attempt, still failing
+    expect(store.catalog()).toBeNull();
+    expect((await json(app, "/api/catalog/pool")).status).toBe(503);
+
+    failing = false;
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(store.catalog()).toBeNull(); // the third attempt waits 30 s
+    await vi.advanceTimersByTimeAsync(1);
+    expect(store.catalog()?.meta.root).toBe(catalog.meta.root);
+    expect((await json(app, "/api/catalog/pool?categories=hunger")).status).toBe(200);
+
+    // Error names only: no URLs, no bodies.
+    const failed = logs.filter((m) => m.includes("failed"));
+    expect(failed).toEqual(["catalogue load failed: Error; retry 1 in 15s", "catalogue load failed: Error; retry 2 in 30s"]);
+    expect(logs.join("\n")).not.toMatch(/gw\.test|boom|HTTP/);
+    expect(vi.getTimerCount()).toBe(0);
+    // Three attempts (each fetches catalog.json, orgs.jsonl, tree.json and labels.json), none after.
+    const n = calls.length;
+    await vi.advanceTimersByTimeAsync(3600_000);
+    expect(calls.length).toBe(n);
+    store.stop();
+  });
+
+  it("does not load again after a success", async () => {
+    vi.useFakeTimers();
+    const load = vi.fn(async () => catalog);
+    const store = createCatalogStore("https://gw.test/bzz/abc", { load, log: () => {} });
+    await store.ready;
+    expect(store.catalog()?.meta.root).toBe(catalog.meta.root);
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(24 * 3600_000);
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries an extra snapshot on its own schedule, independent of the main one", async () => {
+    vi.useFakeTimers();
+    const older = buildCatalog([org(1, { name: "Nairobi Feeding Program", nteeCode: "Z00", country: "KEN" }), org(2, { name: "City Food Bank" })]).catalog;
+    const calls: Record<string, number> = { main: 0, old: 0 };
+    const load = vi.fn(async (src: string) => {
+      const n = ++calls[src]!;
+      if (src === "main") return catalog;
+      if (n < 4) throw new TypeError("fetch failed");
+      return older;
+    });
+    const store = createCatalogStore("main,old", { load, log: () => {} });
+    await store.ready;
+    const app = mkApp(store);
+    const pool = (await json(app, "/api/catalog/pool?categories=hunger&regions=north-america")).body;
+    const at = `${pool.buckets[0].bucket}:0`;
+    // Main serves at once; the older root is unknown until its snapshot loads.
+    expect((await json(app, `/api/catalog/entries?at=${at}`)).status).toBe(200);
+    expect((await json(app, `/api/catalog/entries?at=${at}&root=${older.meta.root}`)).status).toBe(404);
+
+    await vi.advanceTimersByTimeAsync(15_000 + 30_000);
+    expect(calls).toEqual({ main: 1, old: 3 });
+    expect((await json(app, `/api/catalog/entries?at=${at}&root=${older.meta.root}`)).status).toBe(404);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(calls).toEqual({ main: 1, old: 4 });
+    expect((await json(app, `/api/catalog/entries?at=${at}&root=${older.meta.root}`)).status).toBe(200);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("keeps the main snapshot on its own retry while an extra one has loaded", async () => {
+    vi.useFakeTimers();
+    const older = buildCatalog([org(1, { name: "Nairobi Feeding Program", nteeCode: "Z00", country: "KEN" })]).catalog;
+    let mainCalls = 0;
+    const load = vi.fn(async (src: string) => {
+      if (src === "old") return older;
+      if (++mainCalls < 3) throw new TypeError("fetch failed");
+      return catalog;
+    });
+    const store = createCatalogStore("main,old", { load, log: () => {} });
+    await store.ready;
+    expect(store.catalog()).toBeNull();
+    expect((await json(mkApp(store), "/api/catalog")).status).toBe(503);
+    await vi.advanceTimersByTimeAsync(15_000 + 30_000);
+    expect(mainCalls).toBe(3);
+    expect(store.catalog()?.meta.root).toBe(catalog.meta.root);
+    expect(load.mock.calls.filter(([s]) => s === "old")).toHaveLength(1);
+  });
+
+  it("treats a catalogue whose root is not a 32-byte hex as a failed load", async () => {
+    vi.useFakeTimers();
+    const logs: string[] = [];
+    let n = 0;
+    const bad = { ...catalog, meta: { ...catalog.meta, root: "0x1234" } } as unknown as BuiltCatalog;
+    const load = vi.fn(async () => (++n === 1 ? bad : catalog));
+    const store = createCatalogStore("x", { load, log: (m) => logs.push(m) });
+    await store.ready;
+    expect(store.catalog()).toBeNull();
+    expect(logs).toEqual(["catalogue load failed: CatalogRootError; retry 1 in 15s"]);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(store.catalog()?.meta.root).toBe(catalog.meta.root);
+  });
+
+  it("aborts a load that stalls past the attempt timeout and retries it", async () => {
+    vi.useFakeTimers();
+    const logs: string[] = [];
+    const signals: AbortSignal[] = [];
+    let stall = true;
+    // A gateway that accepts the request and never answers while `stall` is set.
+    const fetchFn = ((_url: string, init?: RequestInit) => {
+      signals.push(init!.signal!);
+      if (!stall) return Promise.reject(new TypeError("fetch failed"));
+      return new Promise(() => {});
+    }) as unknown as typeof fetch;
+    let n = 0;
+    const load = vi.fn(async (_src: string, f?: typeof fetch) => {
+      if (++n === 3) return catalog;
+      await f!("https://gw.test/bzz/abc/catalog.json");
+      return catalog;
+    });
+    const store = createCatalogStore("https://gw.test/bzz/abc", { load, fetch: fetchFn, attemptTimeoutMs: 60_000, log: (m) => logs.push(m) });
+    let settled = false;
+    void store.ready.then(() => (settled = true));
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(settled).toBe(true);
+    expect(signals[0]!.aborted).toBe(true);
+    expect(logs).toEqual(["catalogue load failed: CatalogTimeoutError; retry 1 in 15s"]);
+    stall = false;
+    await vi.advanceTimersByTimeAsync(15_000 + 30_000);
+    expect(store.catalog()?.meta.root).toBe(catalog.meta.root);
+    expect(load).toHaveBeenCalledTimes(3);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("aborts a load still in flight on stop(), and does not retry it", async () => {
+    vi.useFakeTimers();
+    let signal: AbortSignal | undefined;
+    const fetchFn = ((_url: string, init?: RequestInit) => {
+      signal = init!.signal!;
+      return new Promise(() => {});
+    }) as unknown as typeof fetch;
+    const load = vi.fn(async (_src: string, f?: typeof fetch) => {
+      await f!("https://gw.test/bzz/abc/catalog.json");
+      return catalog;
+    });
+    const logs: string[] = [];
+    const store = createCatalogStore("https://gw.test/bzz/abc", { load, fetch: fetchFn, log: (m) => logs.push(m) });
+    await vi.advanceTimersByTimeAsync(0);
+    store.stop();
+    await store.ready;
+    expect(signal!.aborted).toBe(true);
+    expect(logs).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(3600_000);
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops retrying on stop(), and unrefs its timers", async () => {
+    vi.useFakeTimers();
+    const load = vi.fn(async () => {
+      throw new Error("down");
+    });
+    const store = createCatalogStore("x", { load, log: () => {} });
+    await store.ready;
+    expect(vi.getTimerCount()).toBe(1);
+    store.stop();
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(3600_000);
+    expect(load).toHaveBeenCalledTimes(1);
+
+    vi.useRealTimers();
+    const unref = vi.spyOn(globalThis, "setTimeout");
+    const real = createCatalogStore("x", { load, log: () => {} });
+    await real.ready;
+    const handle = unref.mock.results.at(-1)!.value as NodeJS.Timeout;
+    expect(handle.hasRef()).toBe(false);
+    real.stop();
+    unref.mockRestore();
   });
 });

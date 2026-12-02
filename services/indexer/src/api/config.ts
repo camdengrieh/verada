@@ -90,10 +90,27 @@ const EnvSchema = z.object({
   SWARM_GATEWAY_URL: z.string().url().optional(),
   ENS_PARENT_NAME: z.string().default("varada.eth"),
   /**
+   * Ethereum RPC for ENS names of wallet donors when the indexed chain is not Ethereum (ENS lives
+   * there). Unset on Base: donors stay unnamed. Ignored on chain 1 (the indexed chain's client).
+   */
+  ENS_RPC_URL: z.string().url().optional(),
+  /**
+   * Uniswap v3 WETH/USDC pool whose 10-minute TWAP is the first ETH/USD source (on the indexed
+   * chain). Default: the 0.05% pool on Base, none on Ethereum. "none" turns it off.
+   */
+  ETH_USD_POOL: z.union([address, z.literal("none")]).optional(),
+  /**
    * Comma-separated addresses left out of the wallet donor leaderboards. Unset: Endaoment's own
    * operational senders (see DEFAULT_DONOR_EXCLUDE). Set to "none" to exclude nobody.
    */
   DONOR_EXCLUDE: z.string().optional(),
+  /**
+   * ETH/USD from CoinGecko (Coinbase fallback), fetched by the API process to rank and price ETH
+   * amounts. "true"/"1" turns it off (no outbound calls; `ethUsd` is null and rankings use the fixed reference).
+   */
+  PRICE_FEED_DISABLED: z.enum(["true", "false", "1", "0", ""]).optional(),
+  /** Refetch the ETH price once it is this old. */
+  ETH_PRICE_REFRESH_SECONDS: int(90, 15, 3_600),
   SEARCH_CACHE_TTL_SECONDS: int(300, 1, 86_400),
   SEARCH_CACHE_MAX_ENTRIES: int(500, 10, 100_000),
   SSE_MAX_CLIENTS: int(500, 1, 100_000),
@@ -144,8 +161,14 @@ export interface ApiConfig {
   catalogSource?: string;
   swarmGatewayUrl?: string;
   ensParentName: string;
+  ensRpcUrl?: string;
+  /** On-chain ETH/USD pool (Uniswap v3 WETH/USDC) of the indexed chain, if any. */
+  ethUsdPool?: `0x${string}`;
   /** Lowercase addresses never ranked as wallet donors. */
   donorExclude: string[];
+  /** Fetch ETH/USD from public price APIs (off with PRICE_FEED_DISABLED). */
+  ethPriceFeed: boolean;
+  ethPriceRefreshMs: number;
   searchCacheTtlMs: number;
   searchCacheMaxEntries: number;
   sseMaxClients: number;
@@ -171,7 +194,12 @@ export function readApiConfig(env: Record<string, string | undefined>): ApiConfi
     catalogSource: e.CATALOG_SOURCE || undefined,
     swarmGatewayUrl: e.SWARM_GATEWAY_URL || undefined,
     ensParentName: e.ENS_PARENT_NAME,
+    // Off Ethereum, ETH_RPC_URL (when the deployment still provides it) is an Ethereum RPC too.
+    ensRpcUrl: e.ENS_RPC_URL || (env.CHAIN_ID && env.CHAIN_ID !== "1" && /^https?:\/\//.test(env.ETH_RPC_URL ?? "") ? env.ETH_RPC_URL : undefined),
+    ethUsdPool: ethUsdPoolOf(e.ETH_USD_POOL, env.CHAIN_ID),
     donorExclude: donorExcludeOf(e.DONOR_EXCLUDE),
+    ethPriceFeed: !(e.PRICE_FEED_DISABLED === "true" || e.PRICE_FEED_DISABLED === "1"),
+    ethPriceRefreshMs: e.ETH_PRICE_REFRESH_SECONDS * 1000,
     searchCacheTtlMs: e.SEARCH_CACHE_TTL_SECONDS * 1000,
     searchCacheMaxEntries: e.SEARCH_CACHE_MAX_ENTRIES,
     sseMaxClients: e.SSE_MAX_CLIENTS,
@@ -192,6 +220,21 @@ export const DEFAULT_DONOR_EXCLUDE = [
   "0x711a9c250d4871c18ef00dbe5e7ee4610460b512",
   "0x9d5025b327e6b863e5050141c987d988c07fd8b2",
 ] as const;
+
+/**
+ * Uniswap v3 WETH/USDC 0.05% pools per chain (factory `getPool(WETH, USDC, 500)`, read on chain
+ * 2026-11-23). Only Base reads one by default; Ethereum keeps the public price APIs it uses today.
+ */
+export const WETH_USDC_V3_POOLS = {
+  1: "0x88e6A0c2dDD26FEEb64F039a2c41296FcB3f5640",
+  8453: "0xd0b53D9277642d899DF5C87A3966A349A798F224",
+} as const;
+
+function ethUsdPoolOf(v: string | undefined, chainId: string | undefined): `0x${string}` | undefined {
+  if (v === "none") return undefined;
+  if (v) return v as `0x${string}`;
+  return chainId === "8453" ? WETH_USDC_V3_POOLS[8453] : undefined;
+}
 
 function donorExcludeOf(v: string | undefined): string[] {
   if (v === undefined || v.trim() === "") return [...DEFAULT_DONOR_EXCLUDE];

@@ -47,7 +47,18 @@ describe("readConfig", () => {
   });
 
   it("reads the keeper settings with defaults", () => {
-    expect(readConfig({}).keeper).toMatchObject({ enabled: false, dryRun: false, rpcUrls: [], maxTxPerRun: 10, lookbackEpochs: 4, lookbackRounds: 24, idleEpochs: 2, maxIndexerLagSeconds: 600, intervalMs: 300_000 });
+    expect(readConfig({}).keeper).toMatchObject({ enabled: false, dryRun: false, rpcUrls: [], maxTxPerRun: 10, lookbackEpochs: 4, lookbackRounds: 24, idleEpochs: 2, maxIndexerLagSeconds: 600, intervalMs: 300_000, backoffMaxMs: 1_500_000 });
+    // The backoff cap follows the interval unless set (Base's 120 s interval: 10 minutes).
+    expect(readConfig({ KEEPER_INTERVAL_SECONDS: "120" }).keeper.backoffMaxMs).toBe(600_000);
+    expect(readConfig({ KEEPER_INTERVAL_SECONDS: "86400" }).keeper.backoffMaxMs).toBe(6 * 3_600_000);
+    expect(readConfig({ KEEPER_INTERVAL_SECONDS: "120", KEEPER_BACKOFF_MAX_SECONDS: "900" }).keeper.backoffMaxMs).toBe(900_000);
+    expect(readConfig({ KEEPER_BACKOFF_MAX_SECONDS: "" }).keeper.backoffMaxMs).toBe(1_500_000);
+    expect(() => readConfig({ KEEPER_BACKOFF_MAX_SECONDS: "10" })).toThrow();
+    expect(() => readConfig({ KEEPER_BACKOFF_MAX_SECONDS: String(7 * 3_600) })).toThrow();
+    // The Noir ballot scan's reorg margin.
+    expect(readConfig({}).keeper.logConfirmations).toBe(5n);
+    expect(readConfig({ KEEPER_LOG_CONFIRMATIONS: "0" }).keeper.logConfirmations).toBe(0n);
+    expect(() => readConfig({ KEEPER_LOG_CONFIRMATIONS: "-1" })).toThrow();
     // Live mode is off unless its governor is configured.
     expect(readConfig({}).keeper.rotationGovernor).toBeUndefined();
     expect(readConfig({ ROTATION_GOVERNOR_ADDRESS: "" }).keeper.rotationGovernor).toBeUndefined();

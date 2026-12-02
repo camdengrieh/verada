@@ -5,7 +5,7 @@ import type { CatalogOrgResult } from "./catalog";
 export const DEFAULT_ETH_USD_REFERENCE = 2500;
 
 /** `donatedEth` in USD at `ethUsd`, as a USDC-scaled bigint (6 decimals). */
-const ethAsUsdc = (wei: bigint, ethUsd: number) => (wei * BigInt(Math.round(ethUsd * 100))) / (100n * 10n ** 12n);
+export const ethAsUsdc = (wei: bigint, ethUsd: number) => (wei * BigInt(Math.round(ethUsd * 100))) / (100n * 10n ** 12n);
 
 /** Money given to one cause (catalogue org), summed over weekly and live-donation gifts. */
 export interface CauseTotalRow {

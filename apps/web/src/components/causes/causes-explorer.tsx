@@ -2,7 +2,7 @@
 
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
-import { CATEGORIES, EXTERNAL_ADDRESSES, REGIONS } from "@varada/sdk";
+import { CATEGORIES, REGIONS } from "@varada/sdk";
 import { useQuoteUsd } from "@/hooks/use-usd-quotes";
 import { FilterSheet, countFilters, type FilterGroup, type FilterValue } from "@varada/ui/components/mobile/filter-sheet";
 import { Badge } from "@varada/ui/components/ui/badge";
@@ -38,6 +38,7 @@ import {
   usdcToNumber,
   type CausesQueryState,
 } from "@/lib/causes-client";
+import { appExternal } from "@/lib/app-chain";
 
 const EMPTY: CausesQueryState = { q: "", categories: [], regions: [] };
 
@@ -102,7 +103,7 @@ export function CausesExplorer() {
   const stats = useQuery({ queryKey: ["stats"], queryFn: () => deps.indexer.stats(), retry: false, staleTime: 30_000 });
   const agents = useQuery({ queryKey: ["agents"], queryFn: () => listAgents(deps.indexer), retry: false, staleTime: 300_000 });
 
-  const { quote: ethQuote } = useQuoteUsd(EXTERNAL_ADDRESSES.weth);
+  const { quote: ethQuote } = useQuoteUsd(appExternal().weth);
   const ethUsd = ethQuote?.priceUsd ?? null;
   // Coins donate in USDC or ETH: fold ETH into dollars with the live price before any figure is shown.
   const pages = useMemo(() => (board.data?.pages ?? []).map((p) => (p ? leaderboardInUsd(p, ethUsd) : p)), [board.data, ethUsd]);

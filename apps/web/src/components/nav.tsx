@@ -2,6 +2,7 @@
 
 import { useSelectedLayoutSegments } from "next/navigation";
 import type { ReactNode } from "react";
+import { useSiteRoot } from "@/lib/site-root";
 
 /**
  * Relative path from a page to the site root: "./" at the root, then one "../" per URL directory
@@ -14,9 +15,14 @@ export function relativeRoot(segments: readonly string[] | null | undefined): st
   return depth === 0 ? "./" : "../".repeat(depth);
 }
 
-/** Relative link builder for the current page, at any depth. */
+/**
+ * Relative link builder for the current page, at any depth. Below the app shell the site root comes
+ * from its SiteRootContext: a page component sees no layout segments of its own, so the segments
+ * alone would give "./" on every page (`./launch/` from /causes/ is /causes/launch/).
+ */
 export function useRel(): (path: string) => string {
-  const prefix = relativeRoot(useSelectedLayoutSegments());
+  const segments = useSelectedLayoutSegments();
+  const prefix = useSiteRoot() ?? relativeRoot(segments);
   return (path) => `${prefix}${path.replace(/^\//, "")}`;
 }
 

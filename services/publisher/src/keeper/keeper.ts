@@ -1,12 +1,14 @@
 import { periodPollScope, rotationPollScope } from "@varada/sdk";
-import type { Address } from "viem";
+import type { Address, Hex } from "viem";
 import type { Log } from "../jobs/types.js";
 import { Backoff } from "./backoff.js";
-import { KeeperRevert, redact, type ChainReader, type ChainWriter, type KeeperAction, type RotationReader } from "./chain.js";
+import { KeeperRevert, redact, sameAddress, type ChainReader, type ChainWriter, type KeeperAction, type RotationReader } from "./chain.js";
 import { CuratedPicksUnavailable, type BallotPreparer, type RoundPreparer } from "./ballot.js";
 import { checkTiming, type TimingSummary } from "./timing.js";
 import { checkDecryption, type PublicDecryptor } from "./decrypt.js";
 import type { DonationPlanner } from "./donate.js";
+import type { NoirTallyProver } from "./noir.js";
+import type { UpkeepPlanner } from "./upkeep.js";
 import {
   epochNeedsTally,
   finalizeNeedsOptions,
@@ -45,7 +47,8 @@ export interface RotationDeps {
 export interface KeeperDeps {
   reader: ChainReader;
   writer: ChainWriter;
-  decryptor: PublicDecryptor;
+  /** Zama public decryption (Ethereum). Required for polls on `zamaScheme`. */
+  decryptor?: PublicDecryptor;
   /** Prepares current-epoch ballots that need rotation draws; omitted when no catalogue source. */
   ballots?: BallotPreparer;
   /** Tokens to keep (indexer listing with a factory-log fallback). */
@@ -59,8 +62,18 @@ export interface KeeperDeps {
    * configured.
    */
   rotation?: RotationDeps;
-  /** The Zama voting scheme; polls on any other scheme are never decrypted. */
-  zamaScheme: Address;
+  /**
+   * The Zama voting scheme (Ethereum), whose polls are tallied by public decryption. Polls on a
+   * scheme that is neither this nor `noir.scheme` are never tallied.
+   */
+  zamaScheme?: Address;
+  /**
+   * The Noir voting scheme (Base) and the prover of its tallies: a closed poll on it is tallied by
+   * proving its batches (`submitBatch`, then `submitTally` / `submitOutcome`).
+   */
+  noir?: { scheme: Address; prover: NoirTallyProver };
+  /** Reference syncs and live-donation retries and flushes, driven after the governors' items. */
+  upkeep?: UpkeepPlanner;
   dryRun: boolean;
   maxTxPerRun: number;
   lookbackEpochs: number;
@@ -127,6 +140,11 @@ export interface KeeperRunSummary {
   /** Transactions mined (or, in dry run, planned). */
   txs: number;
   decrypted: number;
+  /** Noir tally batches proven this run, and their total proving time (native bb, ms). */
+  proofs: number;
+  proveMs: number;
+  /** Upkeep items (references, held live fees, live flushes) read this run. */
+  upkeepChecked: number;
   failed: number;
   backedOff: number;
   capped: boolean;
@@ -138,7 +156,9 @@ type ItemRef =
   | { token: Address; epoch: bigint }
   | { token: Address; round: bigint }
   | { proposal: bigint; token?: Address }
-  | { periodProposal: bigint; token?: Address };
+  | { periodProposal: bigint; token?: Address }
+  | { pool: Hex }
+  | { token: Address; cause: Hex; op: string };
 
 const describe = (a: KeeperAction): Record<string, unknown> => {
   switch (a.kind) {
@@ -151,7 +171,13 @@ const describe = (a: KeeperAction): Record<string, unknown> => {
       return { tx: a.kind, token: a.token, epoch: a.epoch, options: a.orgIds.length };
     case "submitTally":
     case "submitOutcome":
+    case "submitBatch":
       return { tx: a.kind, token: a.token, scope: a.scope, governor: a.governor };
+    case "syncReference":
+      return { tx: a.kind, pool: a.poolId };
+    case "retryHeld":
+    case "flushLive":
+      return { tx: a.kind, token: a.token, cause: a.causeId };
     case "prepareBallot":
       return { tx: a.kind, token: a.token, epoch: a.epoch, draws: a.draws.length };
     case "prepareCuratedBallot":
@@ -220,6 +246,8 @@ export function createKeeper(deps: KeeperDeps) {
    */
   const picksReported = new Map<string, { pagedAt: number; failures: number }>();
   const lookbackRounds = BigInt(deps.rotation?.lookbackRounds ?? 24);
+  /** The schemes whose polls this keeper tallies. */
+  const schemes = { zamaScheme: deps.zamaScheme, noirScheme: deps.noir?.scheme };
   /**
    * A transaction of ours may still be in the mempool: set at start (a restart may follow a send
    * whose receipt never came) and after a send or receipt failure, cleared once
@@ -288,6 +316,9 @@ export function createKeeper(deps: KeeperDeps) {
       roundsChecked: 0,
       txs: 0,
       decrypted: 0,
+      proofs: 0,
+      proveMs: 0,
+      upkeepChecked: 0,
       failed: 0,
       backedOff: 0,
       capped: false,
@@ -299,12 +330,14 @@ export function createKeeper(deps: KeeperDeps) {
     // The schedule is read, never assumed: epochs can be anything from 5 minutes to 30 days.
     if (deps.reader.timing) {
       try {
-        const report = checkTiming(await deps.reader.timing(), { intervalSeconds: deps.intervalSeconds ?? 0, lookbackEpochs: deps.lookbackEpochs });
+        // The backoff cap is checked against tallyGrace only when the job configured it.
+        const backoffMaxSeconds = deps.backoff ? Math.round(deps.backoff.maxDelayMs / 1000) : undefined;
+        const report = checkTiming(await deps.reader.timing(), { intervalSeconds: deps.intervalSeconds ?? 0, lookbackEpochs: deps.lookbackEpochs, backoffMaxSeconds });
         s.timing = report.summary;
         timingReadFailed = false;
         if (!timingWarned.has(report.key)) {
           timingWarned.add(report.key);
-          deps.log("info", "keeper epoch schedule", { ...report.summary, intervalSeconds: deps.intervalSeconds, lookbackEpochs: deps.lookbackEpochs });
+          deps.log("info", "keeper epoch schedule", { ...report.summary, intervalSeconds: deps.intervalSeconds, lookbackEpochs: deps.lookbackEpochs, ...(backoffMaxSeconds !== undefined ? { backoffMaxSeconds } : {}) });
           for (const w of report.warnings) deps.log("warn", w.msg, w.data);
         }
       } catch (err) {
@@ -354,8 +387,27 @@ export function createKeeper(deps: KeeperDeps) {
      * Builds `submitTally` from the scheme's tally handles and a public decryption, or for an
      * outcome poll `submitOutcome` from its single winner handle (no count is ever decrypted).
      */
+    const isNoir = (scheme: Address) => Boolean(deps.noir && sameAddress(scheme, deps.noir.scheme));
     const decryptAction = async (step: Extract<Step, { type: "decrypt" }>, ref: ItemRef): Promise<KeeperAction> => {
       const { scheme, governor, token, scope } = step;
+      if (isNoir(scheme)) {
+        const r = await deps.noir!.prover.next({ scheme, governor, token, scope, outcome: Boolean(step.outcome) });
+        s.proofs++;
+        s.proveMs += r.proveMs;
+        if (r.action.kind !== "submitBatch") s.decrypted++;
+        deps.log("info", "noir tally batch proven", {
+          ...ref,
+          tx: r.action.kind,
+          batch: r.batch,
+          batches: r.batches,
+          ballots: r.ballots,
+          batchBallots: r.batchBallots,
+          executeMs: r.executeMs,
+          proveMs: r.proveMs,
+        });
+        return r.action;
+      }
+      if (!deps.decryptor) throw new Error("no Zama decryptor configured for the poll's scheme");
       if (step.outcome) {
         if (!deps.rotation) throw new Error("outcome poll without a rotation reader");
         const handle = await deps.rotation.reader.outcomeHandle(scheme, governor, token, scope);
@@ -396,6 +448,17 @@ export function createKeeper(deps: KeeperDeps) {
         }
 
         if (step.type === "decrypt" && deps.dryRun) {
+          if (isNoir(step.scheme)) {
+            // Everything but the proof: logs rebuilt and checked against the chain, decrypted, batched.
+            try {
+              const p = await deps.noir!.prover.plan({ scheme: step.scheme, governor: step.governor, token: step.token, scope: step.scope, outcome: Boolean(step.outcome) });
+              s.txs++;
+              deps.log("info", "keeper dry run", { ...ref, tx: p.next, batches: p.batches, remainingBatches: p.remainingBatches, ballots: p.ballots, keyId: p.keyId, note: "proving skipped in dry run" });
+            } catch (err) {
+              fail(key, ref, "plan", err);
+            }
+            return "open";
+          }
           s.txs++;
           deps.log("info", "keeper dry run", { ...ref, tx: step.outcome ? "submitOutcome" : "submitTally", note: "decryption skipped in dry run" });
           return "open";
@@ -404,7 +467,7 @@ export function createKeeper(deps: KeeperDeps) {
         try {
           action = step.type === "decrypt" ? await decryptAction(step, ref) : step.action;
         } catch (err) {
-          fail(key, ref, "decrypt", err);
+          fail(key, ref, step.type === "decrypt" && isNoir(step.scheme) ? "prove" : "decrypt", err);
           return "open";
         }
 
@@ -477,7 +540,7 @@ export function createKeeper(deps: KeeperDeps) {
         });
         return;
       }
-      const ctx = { rotationGovernor: rot.governor, zamaScheme: deps.zamaScheme };
+      const ctx = { rotationGovernor: rot.governor, ...schemes };
       const errText = (err: unknown) => redact(err instanceof Error ? err.message : String(err));
 
       // Which tokens are live: read once per token (concurrently, so JSON-RPC batching applies).
@@ -586,7 +649,7 @@ export function createKeeper(deps: KeeperDeps) {
       const r = await drive(`proposal:${id}`, ref, async () => {
         const p = await deps.reader.proposal(id);
         const tally = proposalNeedsTally(p) ? await deps.reader.tallyOf(p.scheme, deps.takeoverGovernor, p.token, id) : undefined;
-        return planProposal(id, p, tally, deps);
+        return planProposal(id, p, tally, { takeoverGovernor: deps.takeoverGovernor, ...schemes });
       });
       if (r === "done") doneProposals.add(id);
     }
@@ -600,6 +663,21 @@ export function createKeeper(deps: KeeperDeps) {
 
     // Rotation rounds next: their windows are minutes to hours, an epoch's are days.
     if (deps.rotation && !stop()) await runRotation(deps.rotation, await listTokens());
+
+    // Fee path upkeep: references first, so held live fees can convert in the same run.
+    if (deps.upkeep && !stop()) {
+      let items: Awaited<ReturnType<UpkeepPlanner["items"]>> = [];
+      try {
+        items = await deps.upkeep.items();
+      } catch (err) {
+        deps.log("warn", "keeper could not list upkeep items", { error: redact(err instanceof Error ? err.message : String(err)) });
+      }
+      for (const item of items) {
+        if (stop()) break;
+        s.upkeepChecked++;
+        await drive(item.key, item.ref, item.next);
+      }
+    }
 
     if (!stop()) {
       const current = await deps.reader.currentEpoch();
@@ -652,7 +730,7 @@ export function createKeeper(deps: KeeperDeps) {
             const v = await deps.reader.epoch(token, epoch);
             if (v.finalized && deps.donation) return deps.donation.plan(token, epoch);
             const tally = epochNeedsTally(v) ? await deps.reader.tallyOf(v.scheme, deps.epochGovernor, token, epoch) : undefined;
-            const step = planEpoch(token, epoch, v, tally, { epochGovernor: deps.epochGovernor, zamaScheme: deps.zamaScheme });
+            const step = planEpoch(token, epoch, v, tally, { epochGovernor: deps.epochGovernor, ...schemes });
             if (step.type === "send" && step.action.kind === "finalizeEpoch" && finalizeNeedsOptions(v)) {
               return { type: "send", action: { ...step.action, orgIds: await deps.reader.ballotOrgIds(token, epoch) } };
             }

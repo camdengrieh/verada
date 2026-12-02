@@ -1,0 +1,6 @@
+[package]
+name = "varada_voting"
+type = "lib"
+authors = ["Varada"]
+
+[dependencies]

@@ -69,10 +69,13 @@ export async function onTokenTransfer({ event, context }: { event: TransferEvent
   const dayKey = { token: tokenAddr, day };
   if (await context.db.find(holderDay, dayKey)) await context.db.update(holderDay, dayKey).set({ holders });
   else await context.db.insert(holderDay).values({ ...dayKey, holders });
+
+  // A move into the PoolManager (a sell, or liquidity) or out of it (a buy): its receipt holds the trades.
+  if (lc(from) === lc(POOL_MANAGER) || lc(to) === lc(POOL_MANAGER)) await onPoolTransfer({ event, context });
 }
 
-type PoolEvent = Event<"VaradaTokenPool:Transfer">;
-type PoolContext = Context<"VaradaTokenPool:Transfer">;
+type PoolEvent = TransferEvent;
+type PoolContext = TransferContext;
 
 /** Quote asset and sort order of a token's pool, read once from the factory and cached. */
 async function resolveMarket(context: PoolContext, tokenAddr: Hex, pool: Hex) {
@@ -196,7 +199,7 @@ async function bumpStat(context: PoolContext, tokenAddr: Hex, ts: bigint, s: Dec
 }
 
 /**
- * `VaradaTokenPool:Transfer` — a transfer into or out of the PoolManager. The transaction receipt
+ * A `VaradaToken:Transfer` into or out of the PoolManager (called by {@link onTokenTransfer}). The transaction receipt
  * (read through the cached client) holds the PoolManager `Swap` logs; each one on this token's pool becomes a trade. A swap moves
  * the token more than once (PoolManager, router, recipient), so trades are keyed by their Swap log
  * and recorded once. Liquidity moves and fee collection have no Swap log and add nothing.

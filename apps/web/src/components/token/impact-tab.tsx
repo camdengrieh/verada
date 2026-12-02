@@ -13,15 +13,16 @@ import { ImpactBreakdown } from "@varada/ui/components/varada/impact-breakdown";
 import { RaisedCounter } from "@varada/ui/components/varada/raised-counter";
 import { useCatalogNames } from "@/components/catalog-browser";
 import { useCauses } from "@/components/epoch-panel";
-import { useDeps } from "@/components/providers";
+import { useAppConfig, useDeps } from "@/components/providers";
+import { causeLabel } from "@/lib/cause-label";
+import { txUrl } from "@/lib/explorer";
 import { errorText } from "@/components/use-tx";
 import type { TokenFeeTotals } from "@/lib/indexer";
-import { buildImpact, causeNameOfOrg, liveDonationRows, loadPoolDonations, poolFigures, shortId, usdcToUsd, type DonationRow, type LiveView } from "@/lib/token-data";
+import { buildImpact, causeNameOfOrg, liveDonationRows, loadPoolDonations, poolFigures, usdcToUsd, waitingToGoOut, type DonationRow, type LiveView } from "@/lib/token-data";
 import { usdText } from "@/lib/token-view";
 import { useDonationUnit } from "@/hooks/use-donation-unit";
 import { useNowSec } from "./market-section";
 
-const txUrl = (hash: string) => `https://etherscan.io/tx/${hash}`;
 
 /** Donation payouts of a weekly-pool token (the indexer's donation activity). */
 export function usePoolDonations(token: string, enabled: boolean) {
@@ -43,6 +44,7 @@ export interface ImpactTabProps {
 export function ImpactTab({ token, symbol, live, feeTotals, epoch, donationAsset }: ImpactTabProps) {
   const { unit, symbol: assetSymbol } = useDonationUnit(donationAsset);
   const deps = useDeps();
+  const config = useAppConfig();
   const donations = usePoolDonations(token, !live);
   const causes = useCauses();
 
@@ -65,11 +67,11 @@ export function ImpactTab({ token, symbol, live, feeTotals, epoch, donationAsset
   });
 
   const meta = (causeId: string) => ({
-    name: causes.data?.get(causeId)?.name ?? catalog.data?.get(causeId)?.name ?? shortId(causeId),
+    name: causeLabel(causeId, { causes: causes.data, catalog: catalog.data, ensParent: config.ensParentName }),
     cause: causeNameOfOrg(catalog.data?.get(causeId)),
   });
   const impact = useMemo(
-    () => buildImpact(rows, meta, symbol, txUrl, live ? live.causes.filter((c) => c.credited > 0n).map((c) => ({ causeId: c.causeId, amount: c.credited })) : undefined, unit),
+    () => buildImpact(rows, meta, symbol, (hash) => txUrl(config.chainId, hash) ?? "", live ? live.causes.filter((c) => c.credited > 0n).map((c) => ({ causeId: c.causeId, amount: c.credited })) : undefined, unit),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [rows, live, symbol, causes.data, catalog.data, unit],
   );
@@ -91,7 +93,11 @@ export function ImpactTab({ token, symbol, live, feeTotals, epoch, donationAsset
   }
 
   const raised = live ? usdcToUsd(live.totals.credited, unit) : feeTotals ? usdcToUsd(BigInt(feeTotals.causeAmount), unit) : 0;
-  const paid = live ? usdcToUsd(live.totals.donated, unit) : usdcToUsd(rows.reduce((s, r) => s + r.amount, 0n), unit);
+  const paidUnits = live ? live.totals.donated : rows.reduce((s, r) => s + r.amount, 0n);
+  const paid = usdcToUsd(paidUnits, unit);
+  // Credited to causes but not paid out: a live vault's pending share, or the weekly pool's deposits
+  // not yet donated (only when the donation list is complete; it is capped at 100 rows).
+  const waiting = live ? usdcToUsd(live.totals.pending, unit) : feeTotals && rows.length < 100 ? usdcToUsd(waitingToGoOut(BigInt(feeTotals.causeAmount), paidUnits), unit) : 0;
   const hasMoney = raised > 0 || rows.length > 0;
 
   if (!hasMoney) {
@@ -131,7 +137,11 @@ export function ImpactTab({ token, symbol, live, feeTotals, epoch, donationAsset
           tone="sage"
           caption={
             <span>
-              {live ? `${usdText(paid)} donated, ${usdText(usdcToUsd(live.totals.pending, unit))} credited and waiting for its donation.` : paid > 0 ? `${rows.length >= 100 ? "At least " : ""}${usdText(paid)} paid out so far to charities, after each week's vote.` : "Collected into the cause pool; paid out after each week's vote."}
+              {live
+                ? `${usdText(paid)} donated · ${usdText(waiting)} waiting to go out.`
+                : paid > 0
+                  ? `${rows.length >= 100 ? "At least " : ""}${usdText(paid)} paid out to charities after each week's vote${waiting > 0 ? ` · ${usdText(waiting)} waiting to go out` : ""}.`
+                  : "Collected into the cause pool, waiting to go out after each week's vote."}
             </span>
           }
           latestTo={impact.timeline[0]?.org}

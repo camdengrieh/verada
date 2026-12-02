@@ -209,9 +209,37 @@ describe("tally-keeper job", () => {
     expect(JSON.stringify(logs)).not.toContain("rpc.example");
   });
 
-  it("refuses chains without a Zama deployment", () => {
-    expect(createTallyKeeperJob({ keeper: readConfig({ ...keeperEnv, KEEPER_ENABLED: "true" }).keeper, chainId: 8453, log })).toBeNull();
+  it("refuses a Zama keeper on chains without a Zama deployment", () => {
+    const k = readConfig({ ...keeperEnv, KEEPER_ENABLED: "true", VOTING_SCHEME_KIND: "zama" }).keeper;
+    expect(createTallyKeeperJob({ keeper: k, chainId: 8453, log })).toBeNull();
     expect(logs.at(-1)).toMatchObject({ level: "error", msg: "tally keeper not scheduled" });
+  });
+
+  it("needs the Noir decryptor secret on Base (its deployment record is Noir)", () => {
+    expect(createTallyKeeperJob({ keeper: readConfig({ ...keeperEnv, KEEPER_ENABLED: "true" }).keeper, chainId: 8453, log })).toBeNull();
+    expect(logs.at(-1)).toMatchObject({ level: "warn", data: { missing: ["NOIR_DECRYPTOR_KEY"] } });
+  });
+
+  it("keeps running every step that needs no proof when the Noir decryptor secret does not parse", async () => {
+    const chain = new FakeChain().register(token(1));
+    chain.current = 1n;
+    const fetchMock = fakeIndexer({ tokens: [tokenRow(1, { address: token(1) })], causes: [] });
+    const secret = `{"sk":"0x5ec7e7${"ab".repeat(29)}",`; // truncated JSON
+    const job = createTallyKeeperJob({
+      keeper: readConfig({ ...keeperEnv, KEEPER_ENABLED: "true", NOIR_DECRYPTOR_KEY: secret }).keeper,
+      chainId: 8453,
+      indexer: createIndexerClient("https://api.varada.test", { fetch: fetchMock as unknown as typeof fetch }),
+      chain: { reader: chain.reader(), writer: chain.writer() },
+      log,
+    });
+    expect(job?.name).toBe("tally-keeper");
+    expect(logs.find((l) => l.msg.startsWith("noir decryptor key unusable"))).toMatchObject({ level: "error", data: { error: "decryptor key is not JSON or a scalar" } });
+    expect(logs.find((l) => l.msg === "tally keeper ready")?.data).toMatchObject({ votingScheme: "noir" });
+    await job!.run();
+    // The prover reports itself not ready (every run), and the epoch without ballots still finalizes.
+    expect(logs.find((l) => l.msg === "noir tally prover not ready")).toMatchObject({ level: "error", data: { error: expect.stringMatching(/^NoirKeyError: decryptor key unavailable/) } });
+    expect(chain.sent).toEqual([{ kind: "finalizeEpoch", token: token(1), epoch: 0n, orgIds: [] }]);
+    expect(JSON.stringify(logs, (_k, v) => (typeof v === "bigint" ? v.toString() : v))).not.toContain("5ec7e7");
   });
 
   it("runs the keeper over indexer tokens and logs a summary", async () => {
@@ -228,7 +256,8 @@ describe("tally-keeper job", () => {
     })!;
     await job.run();
     expect(chain.sent).toEqual([{ kind: "finalizeEpoch", token: token(1), epoch: 0n, orgIds: [] }]);
-    expect(logs.find((l) => l.msg === "tally keeper ready")?.data).toMatchObject({ keeper: KEEPER, dryRun: false, maxTxPerRun: 5 });
+    // Default 300 s interval: the backoff cap is five intervals.
+    expect(logs.find((l) => l.msg === "tally keeper ready")?.data).toMatchObject({ keeper: KEEPER, dryRun: false, maxTxPerRun: 5, backoffMaxSeconds: 1500 });
     expect(logs.at(-1)).toMatchObject({ msg: "tally keeper run", data: { tokens: 1, txs: 1 } });
   });
 

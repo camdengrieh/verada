@@ -23,7 +23,7 @@ export function createMarketRepo(platform: readonly string[] = []): MarketRepo {
       const [m] = await db.select().from(tokenMarket).where(eq(tokenMarket.token, t)).limit(1);
       if (!m) return null;
       const [q] = await db.select({ decimals: quoteAsset.decimals }).from(quoteAsset).where(eq(quoteAsset.asset, m.quote)).limit(1);
-      return { quote: m.quote, quoteDecimals: q?.decimals ?? null, tokenIsCurrency0: m.tokenIsCurrency0 };
+      return { quote: m.quote, quoteDecimals: q?.decimals ?? null, tokenIsCurrency0: m.tokenIsCurrency0, launchSqrtPriceX96: m.launchSqrtPriceX96 ?? null };
     },
     async trades(t, q) {
       // Chain order within a timestamp is (block, log index); the id (`<tx>-<logIndex>`) sorts "10"

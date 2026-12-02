@@ -1,7 +1,8 @@
 import { encodeAbiParameters, keccak256, parseAbi, zeroAddress, type Address, type Hex, type PublicClient } from "viem";
-import { EXTERNAL_ADDRESSES, ONDO_INFRA, isOndoToken } from "@varada/sdk";
+import { ONDO_INFRA, isOndoToken } from "@varada/sdk";
 import { quoteRegistryAbi, varadaFactoryAbi } from "@varada/sdk/abis";
 import type { ImpactStep } from "@varada/ui/components/varada/price-impact-ladder";
+import { appExternal } from "./app-chain";
 import type { AppConfig } from "./config";
 import { describeQuoteAsset, type AppQuoteAsset } from "./quote-assets";
 
@@ -13,6 +14,11 @@ import { describeQuoteAsset, type AppQuoteAsset } from "./quote-assets";
  */
 
 const pauseManagerAbi = parseAbi(["function isTokenPaused(address token) view returns (bool)", "function allTokensPaused() view returns (bool)"]);
+const v3FactoryAbi = parseAbi(["function getPool(address tokenA, address tokenB, uint24 fee) view returns (address pool)"]);
+const v3PoolAbi = parseAbi([
+  "function slot0() view returns (uint160 sqrtPriceX96, int24 tick, uint16 observationIndex, uint16 observationCardinality, uint16 observationCardinalityNext, uint8 feeProtocol, bool unlocked)",
+  "function liquidity() view returns (uint128)",
+]);
 const stateViewAbi = parseAbi([
   "function getSlot0(bytes32 poolId) view returns (uint160 sqrtPriceX96, int24 tick, uint24 protocolFee, uint24 lpFee)",
   "function getLiquidity(bytes32 poolId) view returns (uint128 liquidity)",
@@ -191,25 +197,56 @@ export async function readQuoteMarkets(client: PublicClient, cfg: Pick<AppConfig
     else keyed.push({ asset: assets[i]!, keys });
   });
 
-  // One multicall for every pool the routes touch.
+  // One multicall for every pool the routes touch: v4 hops through the StateView, v3 hops (a key with
+  // tick spacing 0, `V3RouteLib`; Base routes use them) from the pool the v3 factory names.
+  const ext = appExternal();
   const pools = new Map<string, PoolKey>();
   for (const { keys } of keyed) for (const k of keys) pools.set(poolIdOf(k), k);
   const ids = [...pools.keys()] as Hex[];
-  const calls = ids.flatMap((id) => [
-    { address: EXTERNAL_ADDRESSES.stateView, abi: stateViewAbi, functionName: "getSlot0" as const, args: [id] as const },
-    { address: EXTERNAL_ADDRESSES.stateView, abi: stateViewAbi, functionName: "getLiquidity" as const, args: [id] as const },
-  ]);
-  const state = ids.length ? await client.multicall({ allowFailure: true, contracts: calls }) : [];
+  const v4Ids = ids.filter((id) => pools.get(id)!.tickSpacing !== 0);
+  const v3Ids = ids.filter((id) => pools.get(id)!.tickSpacing === 0);
   const live = new Map<string, { sqrtPriceX96: bigint; liquidity: bigint }>();
-  ids.forEach((id, i) => {
+  const calls = v4Ids.flatMap((id) => [
+    { address: ext.stateView, abi: stateViewAbi, functionName: "getSlot0" as const, args: [id] as const },
+    { address: ext.stateView, abi: stateViewAbi, functionName: "getLiquidity" as const, args: [id] as const },
+  ]);
+  const state = v4Ids.length ? await client.multicall({ allowFailure: true, contracts: calls }) : [];
+  v4Ids.forEach((id, i) => {
     const s = state[i * 2];
     const l = state[i * 2 + 1];
     if (s?.status === "success" && l?.status === "success") live.set(id, { sqrtPriceX96: (s.result as unknown as readonly [bigint])[0], liquidity: l.result as bigint });
   });
+  if (v3Ids.length) {
+    const found = await client.multicall({
+      allowFailure: true,
+      contracts: v3Ids.map((id) => {
+        const k = pools.get(id)!;
+        return { address: ext.uniswapV3Factory, abi: v3FactoryAbi, functionName: "getPool" as const, args: [k.currency0, k.currency1, k.fee] as const };
+      }),
+    });
+    const v3 = v3Ids.flatMap((id, i) => {
+      const r = found[i];
+      return r?.status === "success" && r.result !== zeroAddress ? [{ id, pool: r.result as Address }] : [];
+    });
+    const reads = v3.length
+      ? await client.multicall({
+          allowFailure: true,
+          contracts: v3.flatMap(({ pool }) => [
+            { address: pool, abi: v3PoolAbi, functionName: "slot0" as const },
+            { address: pool, abi: v3PoolAbi, functionName: "liquidity" as const },
+          ]),
+        })
+      : [];
+    v3.forEach(({ id }, i) => {
+      const s = reads[i * 2];
+      const l = reads[i * 2 + 1];
+      if (s?.status === "success" && l?.status === "success") live.set(id, { sqrtPriceX96: (s.result as unknown as readonly [bigint])[0], liquidity: l.result as bigint });
+    });
+  }
 
   const decimals = new Map<string, number>([
-    [EXTERNAL_ADDRESSES.weth.toLowerCase(), 18],
-    [EXTERNAL_ADDRESSES.usdc.toLowerCase(), 6],
+    [ext.weth.toLowerCase(), 18],
+    [ext.usdc.toLowerCase(), 6],
     ...assets.map((a) => [a.address.toLowerCase(), a.decimals] as const),
   ]);
   const symbolOf = (a: string) => (a === zeroAddress ? "ETH" : describeQuoteAsset(a).symbol);
@@ -221,7 +258,7 @@ export async function readQuoteMarkets(client: PublicClient, cfg: Pick<AppConfig
       hops.push({ key: k, ...l });
     }
     if (hops.length !== keys.length) continue;
-    const a = analyseRoute(asset.address, hops, EXTERNAL_ADDRESSES.usdc, EXTERNAL_ADDRESSES.weth, symbolOf, (c) => decimals.get(c.toLowerCase()) ?? 18);
+    const a = analyseRoute(asset.address, hops, ext.usdc, ext.weth, symbolOf, (c) => decimals.get(c.toLowerCase()) ?? 18);
     if (!a) continue;
     Object.assign(get(asset.address), {
       route: a.route,

@@ -36,6 +36,11 @@ export interface VaradaConfig {
   readonly indexerImageTag: string;
   readonly indexerDesiredCount: number;
   readonly indexerMaxCount: number;
+  /**
+   * Fargate task memory (MiB) for the indexer at INDEXER_CPU. Ponder and the in-memory cause
+   * catalogue share it: loading the full catalogue peaks at ~2.1 GiB RSS, so 2048 is too small.
+   */
+  readonly indexerMemoryMiB: number;
   /** On-chain settings the indexer needs (deployment block and contract addresses). Required in prod. */
   readonly indexerChain: IndexerChainConfig;
   /** Context keys of required indexer settings that are absent (non-prod only; prod synth fails instead). */
@@ -93,8 +98,13 @@ export interface PublisherConfig extends TlsConfig {
   readonly keeperEnabled: boolean;
   /** KEEPER_DRY_RUN: the keeper logs what it would submit and sends nothing. On by default. */
   readonly keeperDryRun: boolean;
-  /** ZAMA_RELAYER_URL: relayer the keeper requests public decryption through. */
+  /** ZAMA_RELAYER_URL: relayer the keeper requests public decryption through (and the browser proxy forwards to). */
   readonly zamaRelayerUrl?: string;
+  /**
+   * The browser relayer proxy (`/api/zama-relayer/*`) needs ZAMA_RELAYER_API_KEY. With this on, the
+   * key is referenced even when the keeper is off. Off by default so existing secrets keep working.
+   */
+  readonly zamaRelayerProxyEnabled: boolean;
   /** SITE_FEED_OWNER / SITE_FEED_MANIFEST: passed through by GET /site. */
   readonly siteFeedOwner?: string;
   readonly siteFeedManifest?: string;
@@ -164,7 +174,7 @@ export const PUBLISHER_SECRET_FIELDS = {
   ETH_RPC_URL: "ethRpcUrl",
 } as const;
 
-/** Added to the publisher secret references only with keeperEnabled=true. */
+/** Added to the publisher secret references only with keeperEnabled=true or zamaRelayerProxyEnabled=true. */
 export const PUBLISHER_KEEPER_SECRET_FIELDS = {
   ZAMA_RELAYER_API_KEY: "zamaRelayerApiKey",
 } as const;
@@ -310,6 +320,29 @@ const num = (node: Node, key: string, dflt: number): number => {
   if (!Number.isInteger(n) || n < 0) throw new Error(`context "${key}" must be a non-negative integer`);
   return n;
 };
+
+/** Indexer task CPU units (1 vCPU). Fixed: Fargate memory choices below depend on it. */
+export const INDEXER_CPU = 1024;
+
+/** Fargate memory range (MiB, in 1024 steps) allowed with INDEXER_CPU = 1024. */
+const INDEXER_MEMORY_MIN = 2048;
+const INDEXER_MEMORY_MAX = 8192;
+
+function loadIndexerMemory(node: Node): number {
+  const key = "indexerMemoryMiB";
+  const v = str(node, key);
+  if (v === undefined) return 4096;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < INDEXER_MEMORY_MIN || n > INDEXER_MEMORY_MAX || n % 1024 !== 0) {
+    throw new Error(
+      `context "${key}" must be a Fargate memory size for ${INDEXER_CPU} CPU units: ${INDEXER_MEMORY_MIN}..${INDEXER_MEMORY_MAX} in steps of 1024`,
+    );
+  }
+  return n;
+}
+
+/** V8 old-space limit for the indexer process: three quarters of the task memory, the rest for native memory. */
+export const indexerHeapMiB = (memoryMiB: number): number => Math.floor((memoryMiB * 3) / 4);
 
 function chainValue(key: string, v: string): string {
   if (key.endsWith("Address") && !ADDRESS.test(v)) {
@@ -597,6 +630,7 @@ function loadPublisher(
     keeperEnabled: bool(node, "keeperEnabled"),
     keeperDryRun: bool(node, "keeperDryRun", true),
     zamaRelayerUrl,
+    zamaRelayerProxyEnabled: bool(node, "zamaRelayerProxyEnabled"),
     siteFeedOwner,
     siteFeedManifest,
     maxReportBytes,
@@ -685,6 +719,7 @@ export function loadConfig(node: Node): VaradaConfig {
     indexerDesiredCount,
     // The indexer is a single writer per schema, so scale-out is off unless explicitly requested.
     indexerMaxCount: num(node, "indexerMaxCount", indexerDesiredCount),
+    indexerMemoryMiB: loadIndexerMemory(node),
     indexerChain: chain.chain,
     indexerChainMissing: chain.missing,
     indexerApi,

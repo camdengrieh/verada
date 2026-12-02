@@ -2,6 +2,7 @@
 "use client";
 
 import { useId, type ComponentProps } from "react";
+import { Badge, type BadgeProps } from "@varada/ui/components/ui/badge";
 import { Button, buttonVariants } from "@varada/ui/components/ui/button";
 import { Divider } from "@varada/ui/components/ui/divider";
 import { cn } from "@varada/ui/lib/utils";
@@ -38,6 +39,25 @@ export interface TokenSummary {
   /** Raised for causes, formatted, and progress towards the card's goal (0–100). */
   raised: string;
   raisedPct: number;
+  /** A short status shown with the mode, e.g. this epoch's ballot ("Voting now", "Ballot ready to open"). */
+  status?: TokenStatus;
+}
+
+export interface TokenStatus {
+  label: string;
+  tone?: BadgeProps["tone"];
+  dot?: boolean;
+  /** Longer explanation (tooltip and accessible description). */
+  title?: string;
+}
+
+/** The status badge of a coin card or row. */
+export function TokenStatusBadge({ status, className }: { status: TokenStatus; className?: string }) {
+  return (
+    <Badge tone={status.tone ?? "neutral"} dot={status.dot} title={status.title} className={className}>
+      {status.label}
+    </Badge>
+  );
 }
 
 export interface TokenCardProps extends Omit<ComponentProps<"article">, "children"> {
@@ -89,7 +109,10 @@ export function TokenCard({ token: t, href, onBuy, LinkComponent = DefaultLink, 
               className="absolute bottom-0 right-2.5 h-[108px] w-[124px] object-contain object-bottom @2xs:h-[124px] @2xs:w-[140px] @xl:right-1/2 @xl:h-[78%] @xl:w-[84%] @xl:translate-x-1/2"
             />
           ) : null}
-          <ModeBadge giving={t.giving} className="absolute left-3.5 top-3.5 rounded-lg" />
+          <div className="absolute left-3.5 top-3.5 flex flex-col items-start gap-1.5">
+            <ModeBadge giving={t.giving} className="rounded-lg" />
+            {t.status ? <TokenStatusBadge status={t.status} className="rounded-lg" /> : null}
+          </div>
         </div>
         <div className="flex min-w-0 flex-1 flex-col gap-3 px-4 pb-4 pt-4 @2xs:px-[18px] @2xs:pb-[18px]">
           <div className="flex items-start justify-between gap-3">

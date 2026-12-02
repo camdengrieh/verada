@@ -30,13 +30,6 @@ export function useHostRoute(): HostRoute | undefined {
   return route;
 }
 
-/** The label the page is served for (`<label>.<parent>` gateway host or `?label=`); undefined until read. */
-export function useTokenLabel(): string | null | undefined {
-  const route = useHostRoute();
-  if (route === undefined) return undefined;
-  return route.kind === "token" ? route.label : null;
-}
-
 /**
  * Root page: a curator agent's page on `<cause>.agent.<parent>`, the agents index on `agent.<parent>`,
  * a token's own page on its ENS name, the discover page everywhere else.

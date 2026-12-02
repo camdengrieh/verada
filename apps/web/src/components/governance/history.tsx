@@ -8,12 +8,12 @@ import { Switch } from "@varada/ui/components/ui/switch";
 import { CauseLeaderboard } from "@varada/ui/components/varada/cause-leaderboard";
 import { DonationTimeline } from "@varada/ui/components/varada/donation-timeline";
 import { useId, useMemo, useState } from "react";
-import { EXTERNAL_ADDRESSES } from "@varada/sdk";
 import { useQuoteUsd } from "@/hooks/use-usd-quotes";
 import { donationUnitOf } from "@/lib/donation-asset";
 import { useAppConfig, useDeps } from "@/components/providers";
 import { errorText, formatTime } from "@/components/use-tx";
 import { useCatalogOrgs, useCauseRegistry } from "@/components/governance/hooks";
+import { causeLabel } from "@/lib/cause-label";
 import {
   causeLeaderboard,
   donationTimeline,
@@ -23,6 +23,7 @@ import {
   type HistoryLabels,
 } from "@/lib/governance";
 import { label as tokenLabel, type TokenSummary } from "@/lib/indexer";
+import { appExternal } from "@/lib/app-chain";
 
 const usd = (n: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: n < 1000 ? 2 : 0, maximumFractionDigits: n < 1000 ? 2 : 0 }).format(n);
 
@@ -56,7 +57,7 @@ export function GovernanceHistory({ tokens, selected, nowMs }: { tokens: readonl
   const labels: HistoryLabels = {
     cause: (id) => {
       const org = orgs.data?.get(id);
-      return { name: org?.name ?? causes.data?.get(id)?.name ?? `${id.slice(0, 8)}…${id.slice(-4)}`, category: orgCause(org) };
+      return { name: causeLabel(id, { catalog: orgs.data ?? undefined, causes: causes.data, ensParent: config.ensParentName }), category: orgCause(org) };
     },
     token: (address) => {
       const t = tokenName.get(address);
@@ -64,7 +65,7 @@ export function GovernanceHistory({ tokens, selected, nowMs }: { tokens: readonl
     },
   };
 
-  const { quote: ethQuote } = useQuoteUsd(EXTERNAL_ADDRESSES.weth);
+  const { quote: ethQuote } = useQuoteUsd(appExternal().weth);
   const ethUsd = ethQuote?.priceUsd ?? null;
   const timeline = donationTimeline(scoped.donations, labels, config.chainId, ethUsd);
   const board = causeLeaderboard(scoped.donations, labels, ethUsd);

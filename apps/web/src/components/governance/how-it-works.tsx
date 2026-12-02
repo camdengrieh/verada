@@ -2,6 +2,7 @@
 
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@varada/ui/components/ui/accordion";
 import { openPrivacyDetails } from "@/components/privacy-status";
+import { appVotingScheme } from "@/lib/app-chain";
 
 /** Plain-language rules of the vote, in the order a holder meets them. `cycle`: the epoch cycle as the governor has it ("45 minutes: 30 minutes of trading, then 15 minutes of voting"). */
 export function HowVotingWorks({ ballotSize, cycle }: { ballotSize: number | undefined; cycle?: string }) {
@@ -45,12 +46,25 @@ export function HowVotingWorks({ ballotSize, cycle }: { ballotSize: number | und
         <AccordionItem value="private">
           <AccordionTrigger>How your vote stays private</AccordionTrigger>
           <AccordionContent>
-            <p className="m-0 mb-2">
-              Your choice is encrypted in your browser with Zama&apos;s fully homomorphic encryption, so ballots are counted while still encrypted. Only the per-option
-              totals are decrypted, after voting ends. Your wallet and weight are public on chain; your choice is not.
-            </p>
+            {appVotingScheme() === "noir" ? (
+              <>
+                <p className="m-0 mb-2">
+                  Your choice is encrypted in your browser to the poll&apos;s decryptor key, bound to the poll and to your address, so a copied ballot counts as nothing. After
+                  voting ends the keeper that holds the key counts the ballots inside a zero-knowledge proof, and the contract accepts only totals that proof checks. Your
+                  wallet and weight are public on chain; your choice is not.
+                </p>
+                <p className="m-0 mb-2">No relayer is involved. The key holder can read individual choices, so keys are rotated and old ones destroyed.</p>
+              </>
+            ) : (
+              <>
+                <p className="m-0 mb-2">
+                  Your choice is encrypted in your browser with Zama&apos;s fully homomorphic encryption, so ballots are counted while still encrypted. Only the per-option
+                  totals are decrypted, after voting ends. Your wallet and weight are public on chain; your choice is not.
+                </p>
+              </>
+            )}
             <p className="m-0">
-              Encrypting asks Zama&apos;s relayer for a proof, which sees your IP and address, never the choice.{" "}
+              {appVotingScheme() === "noir" ? "Building the ballot reads only the poll's key and id, through the private network." : "Encrypting asks Zama's relayer for a proof, which sees your IP and address, never the choice."}{" "}
               <button type="button" onClick={openPrivacyDetails} className="font-semibold text-primary underline underline-offset-4">
                 See everything that leaves your browser
               </button>

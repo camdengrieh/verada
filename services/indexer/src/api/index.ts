@@ -14,6 +14,11 @@ import { donorsRepo } from "./donors-repo";
 import { varadaNameLookup } from "./donors";
 import { createCatalogStore } from "./catalog";
 import { createCauseSearch } from "./search";
+import { createEthPriceFeed, ethPriceSourcesFor, type PoolReader } from "./eth-price";
+import { externalAddressesOf } from "@varada/sdk";
+import { createPublicClient, http } from "viem";
+import { mainnet } from "viem/chains";
+import { CHAIN_NAMES, EXPLORERS, MAINNET_CHAIN_ID, readEnv } from "../env";
 
 // The namespace carries a `default` interop key that breaks GraphQL schema building.
 const { default: _interop, ...schema } = rawSchema as typeof rawSchema & { default?: unknown };
@@ -31,6 +36,33 @@ const {
 } = schema;
 
 const config = readApiConfig(process.env);
+const indexed = readEnv(process.env);
+const chainId = indexed.chainId;
+const chainClient = publicClients[CHAIN_NAMES[chainId]];
+
+// ENS lives on Ethereum: on chain 1 names resolve through the indexed chain's client; elsewhere
+// through ENS_RPC_URL (an Ethereum RPC), and without it wallet donors stay unnamed.
+const ensClient =
+  chainId === MAINNET_CHAIN_ID
+    ? (chainClient ?? null)
+    : config.ensRpcUrl
+      ? createPublicClient({ chain: mainnet, transport: http(config.ensRpcUrl) })
+      : null;
+
+// API process only (never the indexing handlers): ETH/USD for ranking and pricing ETH amounts.
+// On chains with an on-chain WETH/USDC pool configured (Base), its TWAP is read first.
+const ethPrice = config.ethPriceFeed
+  ? createEthPriceFeed({
+      refreshMs: config.ethPriceRefreshMs,
+      log: (m) => console.warn(m),
+      sources: ethPriceSourcesFor(
+        config.ethUsdPool && chainClient
+          ? { client: chainClient as PoolReader, pool: config.ethUsdPool, weth: externalAddressesOf(chainId).weth }
+          : undefined,
+      ),
+    })
+  : undefined;
+void ethPrice?.refresh();
 
 // Browser-facing, versioned routes (/api/*) with CORS, rate limits and validation. The legacy
 // routes below are mounted on the same app so they share CORS and the rate limiter.
@@ -43,19 +75,40 @@ const app = createApi({
     ttlMs: config.searchCacheTtlMs,
     maxEntries: config.searchCacheMaxEntries,
   }),
-  catalog: createCatalogStore(config.catalogSource, { log: (m) => console.info(m) }),
+  catalog: createCatalogStore(config.catalogSource, { log: (m) => console.info(m), chainId }),
   agents: agentsRepo,
   live: liveRepo,
   causeTotals: causeTotalsRepo,
   donors: donorsRepo,
-  names: varadaNameLookup(publicClients.mainnet, config.ensParentName),
-  market: createMarketRepo(
-    [process.env.FEE_VAULT_ADDRESS, process.env.FEE_CONSOLIDATOR_ADDRESS].filter(
-      (a): a is string => !!a && /^0x[0-9a-fA-F]{40}$/.test(a),
-    ),
-  ),
+  names: varadaNameLookup(ensClient, config.ensParentName),
+  market: createMarketRepo([indexed.feeVault, indexed.feeConsolidator]),
   discover: createDiscoverRepo(),
+  ethPrice,
   reports: swarmReportFetcher(config.swarmGatewayUrl),
+  chain: {
+    chainId,
+    name: indexed.chainName,
+    explorer: EXPLORERS[chainId],
+    votingScheme: indexed.votingSchemeKind,
+    settlementAsset: externalAddressesOf(chainId).usdc,
+    startBlock: indexed.startBlock,
+    contracts: {
+      factory: indexed.factory,
+      feeVault: indexed.feeVault,
+      feeConsolidator: indexed.feeConsolidator,
+      quoteRegistry: indexed.quoteRegistry,
+      causeRegistry: indexed.causeRegistry,
+      causeCatalog: indexed.causeCatalog,
+      curatorRegistry: indexed.curatorRegistry,
+      epochGovernor: indexed.epochGovernor,
+      donationDistributor: indexed.donationDistributor,
+      tokenRegistry: indexed.tokenRegistry,
+      votingScheme: indexed.votingScheme,
+      takeoverGovernor: indexed.takeoverGovernor,
+      rotationGovernor: indexed.rotationGovernor,
+      poolManager: externalAddressesOf(chainId).poolManager,
+    },
+  },
 });
 
 const json = (v: unknown) => replaceBigInts(v, (b) => b.toString());

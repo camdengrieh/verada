@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { EndaomentClient } from "@varada/endaoment-client";
-import { harvest, loadHarvest } from "../src/harvest.js";
+import { ALL_PARTITION, coverage, harvest, loadHarvest, type HarvestedOrg } from "../src/harvest.js";
 
 function listing(i: number) {
   return {
@@ -62,6 +62,26 @@ describe("harvest", () => {
     const state = await harvest({ client, dir, partitions: ["B"], sleep: noSleep });
     expect(state.partitions.B!.done).toBe(true);
     expect(await loadHarvest(dir)).toHaveLength(80);
+  });
+
+  it("the ALL partition crawls the unfiltered search into orgs-ALL.jsonl, deduplicated with the NTEE partitions", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "harvest-"));
+    const fetch = fakeApi(30);
+    const client = new EndaomentClient({ fetch: fetch as any, cache: null, maxRetries: 0 });
+    await harvest({ client, dir, partitions: ["B", ALL_PARTITION], sleep: noSleep });
+    const searches = fetch.mock.calls.map((c) => new URL(c[0] as string)).filter((u) => u.pathname === "/v2/orgs/search");
+    expect(searches.some((u) => !u.searchParams.has("nteeMajorCodes"))).toBe(true);
+    expect(await readFile(join(dir, "orgs-ALL.jsonl"), "utf8")).toMatch(/Org 29/);
+    expect(await loadHarvest(dir)).toHaveLength(30);
+  });
+
+  it("coverage counts orgs without an NTEE code under ?", () => {
+    const rows = coverage({ asOf: null, expected: { B: 1 }, partitions: {} }, [
+      { nteeCode: "B20" } as HarvestedOrg,
+      { nteeCode: null } as HarvestedOrg,
+    ]);
+    expect(rows.find((r) => r.code === "B")).toEqual({ code: "B", expected: 1, harvested: 1 });
+    expect(rows.find((r) => r.code === "?")).toEqual({ code: "?", expected: 0, harvested: 1 });
   });
 
   it("stops at maxPerPartition for partial crawls", async () => {

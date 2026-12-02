@@ -1,0 +1,12 @@
+[workspace]
+members = [
+  "lib",
+  "ballot",
+  "tally",
+  "ballot_elgamal",
+  "bench/msm",
+  "bench/chain_keccak",
+  "bench/chain_sha256",
+  "bench/chain_poseidon2",
+]
+default-member = "tally"

@@ -5,6 +5,13 @@ import { EndaomentClient, MAX_PAGE_SIZE, getMainnetDeployment, type OrgSearchLis
 /** NTEE major groups. Every org with a code falls in exactly one, so they partition the crawl. */
 export const NTEE_MAJOR_CODES = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
 
+/**
+ * The unfiltered search: every org, including those with no NTEE code, which no NTEE partition
+ * returns (~2,000 of ~242k on 2026-11-09). Crawl it after the NTEE partitions; `loadHarvest`
+ * deduplicates by Endaoment id.
+ */
+export const ALL_PARTITION = "ALL";
+
 /** Descriptions are kept for keyword classification only, capped to bound snapshot size. */
 export const MAX_DESCRIPTION_CHARS = 600;
 
@@ -151,7 +158,8 @@ export async function harvest(o: HarvestOptions): Promise<HarvestState> {
     const p = (state.partitions[code] ??= { offset: 0, done: false });
     const cap = o.maxPerPartition ?? Infinity;
     while (!p.done && p.offset < cap) {
-      const page = await o.client.searchOrganizations({ nteeMajorCodes: [code], count: MAX_PAGE_SIZE, offset: p.offset });
+      const filter = code === ALL_PARTITION ? {} : { nteeMajorCodes: [code] };
+      const page = await o.client.searchOrganizations({ ...filter, count: MAX_PAGE_SIZE, offset: p.offset });
       if (page.length) {
         await appendFile(partitionPath(o.dir, code), page.map((x) => JSON.stringify(toHarvested(x))).join("\n") + "\n");
       }
@@ -180,12 +188,17 @@ export async function loadHarvest(dir: string): Promise<HarvestedOrg[]> {
   return [...byId.values()];
 }
 
-/** Harvested vs expected per partition, to spot gaps (for example orgs without an NTEE code). */
+/**
+ * Harvested vs expected per NTEE group, to spot gaps. Orgs without an NTEE code are counted
+ * under `?` (the counts endpoint has no total for them; only the `ALL` partition finds them).
+ */
 export function coverage(state: HarvestState, orgs: HarvestedOrg[]): { code: string; expected: number; harvested: number }[] {
   const got = new Map<string, number>();
   for (const o of orgs) {
     const k = (o.nteeCode ?? "").charAt(0).toUpperCase() || "?";
     got.set(k, (got.get(k) ?? 0) + 1);
   }
-  return NTEE_MAJOR_CODES.map((code) => ({ code, expected: state.expected[code] ?? 0, harvested: got.get(code) ?? 0 }));
+  const rows = NTEE_MAJOR_CODES.map((code) => ({ code, expected: state.expected[code] ?? 0, harvested: got.get(code) ?? 0 }));
+  if (got.has("?")) rows.push({ code: "?", expected: 0, harvested: got.get("?")! });
+  return rows;
 }

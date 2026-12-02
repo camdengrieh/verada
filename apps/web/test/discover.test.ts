@@ -7,6 +7,7 @@ import {
   causeChipOf,
   causeNameOf,
   givingOf,
+  marketCapUsdText,
   maxRaisedOf,
   parseState,
   stateToSearch,
@@ -16,6 +17,7 @@ import {
   type CardContext,
 } from "@/lib/discover";
 import { quoteAssetsFromRows } from "@/lib/quote-assets";
+import { formatUsdValue } from "@/lib/format";
 
 const E18 = 10n ** 18n;
 const assets = quoteAssetsFromRows(
@@ -148,8 +150,17 @@ describe("card data", () => {
       raised: "$12.4",
       raisedPct: 50,
     });
-    expect(c.marketCap).toBe("412K WETH");
+    // Market cap is dollars only: without a USD price for the quote it is a dash, never "412K WETH".
+    expect(c.marketCap).toBe("–");
     expect(c.art?.src).toContain("gw/0x");
+  });
+  it("prices market cap in dollars from the quote asset's USD price", () => {
+    const quote = (confidence: "high" | "low") => ({ address: raw.market.quote, priceUsd: 3_000, depthUsd: 1e9, confidence, source: null, route: [] });
+    const firm = toCardToken(t, { ...ctx, usd: () => quote("high") });
+    expect(firm.marketCap).toBe(formatUsdValue(412_000 * 3_000, false));
+    expect(firm.marketCap.startsWith("$")).toBe(true);
+    expect(toCardToken(t, { ...ctx, usd: () => quote("low") }).marketCap.startsWith("~$")).toBe(true);
+    expect(marketCapUsdText(null, raw.market.quote, { usd: () => quote("high") })).toBe("–");
   });
   it("shows dashes instead of inventing numbers", () => {
     const bare = toDiscoverToken({ address: "0xabc", name: "New", symbol: "NEW" })!;

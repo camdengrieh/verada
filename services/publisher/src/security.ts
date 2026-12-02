@@ -28,6 +28,8 @@ export function matchOrigin(allow: string[], origin: string | undefined): string
 }
 
 export const ALLOWED_METHODS = "GET, HEAD, POST, OPTIONS";
+/** `zama-sdk-*` are sent by `@zama-fhe/sdk` to the relayer proxy. */
+export const ALLOWED_HEADERS = "Content-Type, Accept, zama-sdk-version, zama-sdk-name";
 export const EXPOSED_HEADERS = "Retry-After, X-RateLimit-Limit, X-RateLimit-Remaining";
 
 /** CORS without credentials. Disallowed origins get no CORS headers (and 403 on preflight). */
@@ -39,7 +41,7 @@ export function corsMiddleware(allow: string[]): MiddlewareHandler {
       if (origin && !allowed) return c.body(null, 403);
       const headers: Record<string, string> = {
         "Access-Control-Allow-Methods": ALLOWED_METHODS,
-        "Access-Control-Allow-Headers": "Content-Type, Accept",
+        "Access-Control-Allow-Headers": ALLOWED_HEADERS,
         "Access-Control-Max-Age": "600",
         Vary: "Origin, Access-Control-Request-Headers",
       };

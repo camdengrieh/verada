@@ -9,7 +9,7 @@
  */
 import { createWalletClient, hexToBigInt, http, isHex, numberToHex, type Address, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { mainnet } from "viem/chains";
+import { appChainOf } from "./app-chain";
 
 type Listener = (...args: unknown[]) => void;
 
@@ -28,7 +28,7 @@ interface TypedData {
 export function installDevWallet(rpcUrl: string, privateKey: string, chainId: number): DevWallet {
   if (!isHex(privateKey) || privateKey.length !== 66) throw new Error("NEXT_PUBLIC_DEV_WALLET_KEY is not a 32-byte hex key");
   const account = privateKeyToAccount(privateKey);
-  const chain = chainId === mainnet.id ? mainnet : { ...mainnet, id: chainId, name: "Local mainnet fork" };
+  const chain = appChainOf(chainId).chain;
   const client = createWalletClient({ account, chain, transport: http(rpcUrl) });
   const listeners = new Map<string, Set<Listener>>();
 

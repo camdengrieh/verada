@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { PrivateRpcConfig } from "@/lib/config";
 import { effectivePrivateRpcConfig } from "@/lib/effective-rpc-config";
-import { jsonRpcProvider, PrivateRpc, PrivateRpcUnavailableError, type WorkerLike } from "@/lib/private-rpc";
+import { jsonRpcProvider, PrivateRpc, PrivateRpcUnavailableError, type Scope, type WorkerLike } from "@/lib/private-rpc";
 
 const cfg: PrivateRpcConfig = { network: "nym", rpcUrls: ["https://rpc.example"] };
 const nox: PrivateRpcConfig = { network: "nox", rpcUrls: ["https://rpc.example"] };
@@ -243,5 +243,176 @@ describe("jsonRpcProvider", () => {
     const q = jsonRpcProvider(["https://a.example", "https://b.example"], dead as unknown as typeof fetch);
     await expect(q.request({ method: "eth_chainId", params: [] })).rejects.toThrow("all down");
     expect(dead).toHaveBeenCalledTimes(2);
+  });
+});
+
+/** A started worker whose fetch rejects while `state.down` is true (Nox with no TLS exits). */
+function flakyWorker(state = { down: true }) {
+  const good = fakeWorker().worker;
+  const worker: WorkerLike = {
+    ready: Promise.resolve(),
+    fetch: vi.fn(async (input: unknown, init?: Record<string, unknown>) => {
+      if (state.down) throw new Error("No exit offers TLS tunnels");
+      return (good.fetch as unknown as (i: unknown, x?: unknown) => Promise<Response>)(input, init);
+    }) as unknown as WorkerLike["fetch"],
+    close: vi.fn(),
+  };
+  return { worker, state };
+}
+
+/** Bootstrap fetch that answers `eth_chainId` with Sepolia for the Sepolia RPCs and mainnet otherwise. */
+function chainAwareBoot() {
+  return vi.fn(async (input: unknown, init?: RequestInit) => {
+    const req = JSON.parse(String(init?.body)) as { id: number };
+    const chain = String(input).includes("sepolia") ? "0xaa36a7" : "0x1";
+    return new Response(JSON.stringify({ jsonrpc: "2.0", id: req.id, result: chain }));
+  }) as unknown as typeof fetch;
+}
+
+async function failTimes(rpc: PrivateRpc, n: number, scope: Scope = { kind: "public" }) {
+  for (let i = 0; i < n; i++) await expect(rpc.fetch("https://rpc.example", {}, scope)).rejects.toBeInstanceOf(PrivateRpcUnavailableError);
+}
+
+describe("PrivateRpc worker-reads", () => {
+  it("reports a started worker as failed after three consecutive failed fetches and notifies subscribers", async () => {
+    const { worker } = flakyWorker();
+    const rpc = new PrivateRpc(cfg, { factory: async () => worker, directFetch: bootFetch().f });
+    const seen: string[] = [];
+    rpc.subscribe(() => seen.push(rpc.getStatus().state));
+    await failTimes(rpc, 2);
+    expect(rpc.getStatus()).toEqual({ state: "ready" });
+    await failTimes(rpc, 1);
+    expect(rpc.getStatus()).toMatchObject({ state: "failed", code: "worker-reads", message: expect.stringContaining("Nym mixnet") });
+    expect(seen.at(-1)).toBe("failed");
+  });
+
+  it("returns to ready on the next completed fetch", async () => {
+    const { worker, state } = flakyWorker();
+    const rpc = new PrivateRpc(cfg, { factory: async () => worker, directFetch: bootFetch().f });
+    await failTimes(rpc, 3);
+    expect(rpc.getStatus()).toMatchObject({ state: "failed", code: "worker-reads" });
+    const listener = vi.fn();
+    rpc.subscribe(listener);
+    state.down = false;
+    await expect(rpc.fetch("https://rpc.example")).resolves.toBeInstanceOf(Response);
+    expect(rpc.getStatus()).toEqual({ state: "ready" });
+    expect(listener).toHaveBeenCalled();
+  });
+
+  it("does not degrade on two failures followed by a success", async () => {
+    const { worker, state } = flakyWorker();
+    const rpc = new PrivateRpc(cfg, { factory: async () => worker, directFetch: bootFetch().f });
+    await failTimes(rpc, 2);
+    state.down = false;
+    await rpc.fetch("https://rpc.example");
+    state.down = true;
+    await failTimes(rpc, 2);
+    expect(rpc.getStatus()).toEqual({ state: "ready" });
+  });
+
+  it("does not count an HTTP error answered by the RPC provider", async () => {
+    const worker: WorkerLike = { ready: Promise.resolve(), fetch: vi.fn(async () => new Response("busy", { status: 429 })) as unknown as WorkerLike["fetch"], close: vi.fn() };
+    const rpc = new PrivateRpc(cfg, { factory: async () => worker, directFetch: bootFetch().f });
+    for (let i = 0; i < 4; i++) expect((await rpc.fetch("https://rpc.example")).status).toBe(429);
+    expect(rpc.getStatus()).toEqual({ state: "ready" });
+  });
+
+  it("counts a worker fetch that never answers", async () => {
+    const worker: WorkerLike = { ready: Promise.resolve(), fetch: vi.fn(() => new Promise<Response>(() => {})) as unknown as WorkerLike["fetch"], close: vi.fn() };
+    const rpc = new PrivateRpc(cfg, { factory: async () => worker, directFetch: bootFetch().f, workerFetchTimeoutMs: 5 });
+    await failTimes(rpc, 3);
+    expect(rpc.getStatus()).toMatchObject({ state: "failed", code: "worker-reads" });
+  });
+
+  it("keeps account reads fail-closed while degraded; the opt-in only affects public reads", async () => {
+    const { worker } = flakyWorker();
+    const direct = vi.fn(async (input: unknown, init?: RequestInit) => {
+      const req = JSON.parse(String(init?.body ?? '{"id":1}')) as { id: number };
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: req.id, result: "0x1" }));
+    });
+    const rpc = new PrivateRpc(cfg, { factory: async () => worker, directFetch: direct as unknown as typeof fetch });
+    await failTimes(rpc, 3, { kind: "account", address: alice });
+    expect(rpc.getStatus()).toMatchObject({ state: "failed", code: "worker-reads" });
+    const bootCalls = direct.mock.calls.length;
+
+    const err = await rpc.fetch("https://rpc.example", {}, { kind: "account", address: alice }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(PrivateRpcUnavailableError);
+    expect((err as PrivateRpcUnavailableError).code).toBe("worker-reads");
+    // Public reads still go through the worker until the user opts in.
+    await expect(rpc.fetch("https://rpc.example", {}, { kind: "public" })).rejects.toBeInstanceOf(PrivateRpcUnavailableError);
+    expect(direct).toHaveBeenCalledTimes(bootCalls);
+
+    rpc.allowDirectForPublic(true);
+    await expect(rpc.fetch("https://rpc.example", {}, { kind: "account", address: alice })).rejects.toBeInstanceOf(PrivateRpcUnavailableError);
+    await expect(rpc.fetch("https://rpc.example", {}, { kind: "public" })).resolves.toBeInstanceOf(Response);
+    expect(direct).toHaveBeenCalledTimes(bootCalls + 1);
+    expect(direct.mock.calls.at(-1)![0]).toBe("https://rpc.example");
+  });
+
+  it("retry resets the failure count", async () => {
+    const { worker } = flakyWorker();
+    const factory = vi.fn(async () => worker);
+    const rpc = new PrivateRpc(cfg, { factory, directFetch: bootFetch().f });
+    await failTimes(rpc, 3);
+    await rpc.retry();
+    expect(rpc.getStatus()).toEqual({ state: "ready" });
+    await failTimes(rpc, 2);
+    expect(rpc.getStatus()).toEqual({ state: "ready" });
+    expect(factory).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("PrivateRpc failover", () => {
+  it("fails over once from Nox to Nym and keeps reading through it", async () => {
+    const bad = flakyWorker().worker;
+    const { worker: good, calls } = fakeWorker();
+    const factory = vi.fn().mockResolvedValueOnce(bad).mockResolvedValueOnce(good);
+    const rpc = new PrivateRpc(nox, { factory, directFetch: chainAwareBoot() });
+    await failTimes(rpc, 3);
+    expect(rpc.getStatus()).toMatchObject({ state: "failed", code: "worker-reads", detail: "Switching to Nym mixnet" });
+    // The next read waits for the Nym worker and goes through it.
+    await expect(rpc.fetch("https://rpc.example", {}, { kind: "account", address: alice })).resolves.toBeInstanceOf(Response);
+    expect(factory).toHaveBeenCalledTimes(2);
+    expect(factory.mock.calls[1]![0].address).toBe("0x3aCD9742C68F6d993066Ae25533e09b9e1f60eD0");
+    expect(bad.close).toHaveBeenCalled();
+    expect(calls).toHaveLength(1);
+    expect(rpc.network.label).toBe("Nym mixnet");
+    expect(rpc.networkId).toBe("nym");
+    expect(rpc.getStatus()).toMatchObject({ state: "ready", detail: expect.stringContaining("Nox mixnet") });
+  });
+
+  it("stays failed with worker-reads when the failover network fails too, and does not switch again", async () => {
+    const bad = flakyWorker().worker;
+    const factory = vi
+      .fn()
+      .mockResolvedValueOnce(bad)
+      .mockResolvedValueOnce(fakeWorker(new Error("nym down")).worker)
+      .mockResolvedValue(flakyWorker().worker);
+    const rpc = new PrivateRpc(nox, { factory, directFetch: chainAwareBoot() });
+    await failTimes(rpc, 3);
+    await expect(rpc.fetch("https://rpc.example")).rejects.toBeInstanceOf(PrivateRpcUnavailableError);
+    expect(rpc.getStatus()).toMatchObject({ state: "failed", code: "worker-reads" });
+    expect(rpc.network.label).toBe("Nox mixnet");
+    // Retry goes back to Nox; its reads failing again do not trigger a second failover.
+    await rpc.retry();
+    await failTimes(rpc, 3);
+    expect(factory).toHaveBeenCalledTimes(3);
+    expect(rpc.getStatus()).toMatchObject({ state: "failed", code: "worker-reads" });
+  });
+
+  it("does not fail over when the user chose the network", async () => {
+    const factory = vi.fn(async () => flakyWorker().worker);
+    const rpc = new PrivateRpc(nox, { factory, directFetch: chainAwareBoot(), networkChosen: true });
+    await failTimes(rpc, 4);
+    expect(factory).toHaveBeenCalledTimes(1);
+    expect(rpc.network.label).toBe("Nox mixnet");
+    expect(rpc.getStatus()).toMatchObject({ state: "failed", code: "worker-reads", message: expect.stringContaining("Nox mixnet") });
+  });
+
+  it("does not fail over from a network without a failover entry", async () => {
+    const factory = vi.fn(async () => flakyWorker().worker);
+    const rpc = new PrivateRpc(cfg, { factory, directFetch: bootFetch().f });
+    await failTimes(rpc, 3);
+    expect(factory).toHaveBeenCalledTimes(1);
   });
 });

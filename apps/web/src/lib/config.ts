@@ -1,8 +1,8 @@
 import { getAddress, isAddress, type Address } from "viem";
-import { mainnet } from "viem/chains";
 import { z } from "zod";
-import { ENS_PARENT_NAME, isSwarmReference, normalizeSwarmReference } from "@varada/sdk";
+import { ENS_PARENT_NAME, isSwarmReference, normalizeSwarmReference, type VotingSchemeKind } from "@varada/sdk";
 import { ANON_NETWORK_IDS, isAnonNetworkId, type AnonNetworkId } from "./anon-networks";
+import { appChainOf, buildChainId, ETHEREUM_PUBLIC_RPC_URLS, votingSchemeFor } from "./app-chain";
 import { siteBase } from "./base";
 
 /**
@@ -12,6 +12,11 @@ import { siteBase } from "./base";
  */
 export interface PrivateRpcConfig {
   network: AnonNetworkId;
+  /**
+   * The app's chain (the one `rpcUrls` serve). When the network's specifier lives on another chain
+   * (Nym and Tor: Ethereum; the app: Base), the bootstrap read goes to that chain's public RPCs.
+   */
+  chainId?: number;
   /** Override the network's specifier contract, e.g. one you publish yourself. */
   specifier?: Address;
   /** Network-defined worker config passed through to the anon-client, e.g. `{ gateways: [...] }` for tor-js. */
@@ -21,8 +26,8 @@ export interface PrivateRpcConfig {
   /**
    * Used directly (not anonymized) for the bootstrap read of the specifier contract, on the
    * chain that contract lives on: mainnet for Nym and Tor, Sepolia for Nox. It learns only that
-   * this IP is loading an anon-rpc worker. Defaults to the first rpcUrl for mainnet specifiers
-   * and to the network's own public RPC list otherwise.
+   * this IP is loading an anon-rpc worker. Defaults to the first rpcUrl when the app runs on the
+   * specifier's chain, and to that chain's public RPC list otherwise (Base app, mainnet specifier).
    */
   bootstrapRpcUrl?: string;
 }
@@ -34,8 +39,13 @@ export interface AssetPackRefs {
 
 export interface AppConfig {
   chainId: number;
-  /** Indexer base URLs in priority order; the client fails over down the list. */
+  /**
+   * Indexer base URLs in priority order; the client fails over down the list. An empty list is valid:
+   * the app then reads the chain directly (the same fallback it uses when every URL fails).
+   */
   indexerUrls: string[];
+  /** Short notice shown in a banner above the header (e.g. a migration notice). Unset: no banner. */
+  siteNotice?: string;
   rpcUrl?: string;
   walletConnectProjectId?: string;
   factoryAddress?: Address;
@@ -58,6 +68,11 @@ export interface AppConfig {
    * logos), loaded from `<swarmGatewayUrl>/bzz/<ref>/`. A pack without a reference shows fallbacks.
    */
   assetPacks: AssetPackRefs;
+  /**
+   * Swarm reference of a published collection of curator reports (`<label>/report.json` for each
+   * cause). Agent pages show a "preview" report from it until the indexer has a real one.
+   */
+  reportsPackRef?: string;
   /** Parent ENS name every token gets a subname under. */
   ensParentName: string;
   profileRegistryAddress?: Address;
@@ -70,6 +85,17 @@ export interface AppConfig {
   curatorRegistryAddress?: Address;
   /** Overrides the Zama SDK's relayer URL for the chain (e.g. an operator proxy). */
   zamaRelayerUrl?: string;
+  /**
+   * Private-ballot scheme of the chain's governors: `zama` (Ethereum, FHE through Zama's relayer)
+   * or `noir` (Base: ballots encrypted in the browser to the scheme's decryptor key, no relayer).
+   * From the chain's deployment record unless config.json names it.
+   */
+  votingScheme: VotingSchemeKind;
+  /**
+   * Noir ballots only: also prove the ballot circuit in the browser (a local self-check; the proof
+   * is never sent). On by default; `noirBallotProof: false` in config.json skips the prover download.
+   */
+  noirBallotProof: boolean;
   /**
    * Development only (`NEXT_PUBLIC_DEV_PLAIN_BALLOTS=true`, build time): send plaintext ballots for
    * the mock scheme instead of encrypting with Zama. Never set for a published build.
@@ -87,6 +113,13 @@ function url(value: string | undefined): string | undefined {
   return v ? v : undefined;
 }
 
+/** Banner text: trimmed, single line, capped so a bad config cannot fill the page. */
+export const SITE_NOTICE_MAX = 300;
+function notice(value: string | undefined): string | undefined {
+  const v = value?.replace(/\s+/g, " ").trim().slice(0, SITE_NOTICE_MAX);
+  return v ? v : undefined;
+}
+
 function swarmRef(value: string | undefined): string | undefined {
   return value && isSwarmReference(value) ? normalizeSwarmReference(value) : undefined;
 }
@@ -98,27 +131,34 @@ function urls(csv: string | undefined): string[] {
     .filter(Boolean);
 }
 
-/**
- * Public mainnet RPCs that answered through the Nym mixnet when tested (2026-11-05).
- * Some providers refuse anonymizing-network exits, e.g. Cloudflare-fronted ones (HTTP 525
- * or "Cannot fulfill request"), so keep more than one.
- */
-export const DEFAULT_PRIVATE_RPC_URLS = [...mainnet.rpcUrls.default.http, "https://ethereum-rpc.publicnode.com"];
+/** Ethereum's public RPCs (see {@link ETHEREUM_PUBLIC_RPC_URLS}); other chains: {@link publicRpcUrlsOf}. */
+export const DEFAULT_PRIVATE_RPC_URLS = [...ETHEREUM_PUBLIC_RPC_URLS];
 
-function defaultRpcUrls(rpcUrl: string | undefined, csv: string | undefined): string[] {
+/** The keyless public RPCs of a chain, the private RPC's fallbacks behind the configured ones. */
+export function publicRpcUrlsOf(chainId: number): string[] {
+  return [...appChainOf(chainId).publicRpcUrls];
+}
+
+function defaultRpcUrls(chainId: number, rpcUrl: string | undefined, csv: string | undefined): string[] {
   const list = urls(csv);
   if (list.length) return list;
-  return rpcUrl ? [rpcUrl, ...DEFAULT_PRIVATE_RPC_URLS] : DEFAULT_PRIVATE_RPC_URLS;
+  const pub = publicRpcUrlsOf(chainId);
+  return rpcUrl ? [rpcUrl, ...pub] : pub;
 }
+
+const SCHEMES: readonly VotingSchemeKind[] = ["zama", "noir"];
+const schemeOf = (v: string | undefined): VotingSchemeKind | undefined => (SCHEMES as readonly string[]).includes(v ?? "") ? (v as VotingSchemeKind) : undefined;
 
 /** Build-time defaults. Static property access so Next.js inlines NEXT_PUBLIC_* values. */
 export function envDefaults(): AppConfig {
   const block = process.env.NEXT_PUBLIC_FACTORY_DEPLOY_BLOCK;
   const rpcUrl = process.env.NEXT_PUBLIC_RPC_URL || undefined;
   const network = process.env.NEXT_PUBLIC_ANON_RPC_NETWORK;
+  const chainId = buildChainId();
   return {
-    chainId: Number(process.env.NEXT_PUBLIC_CHAIN_ID ?? "1"),
+    chainId,
     indexerUrls: urls(process.env.NEXT_PUBLIC_INDEXER_URLS ?? "http://localhost:42069"),
+    siteNotice: notice(process.env.NEXT_PUBLIC_SITE_NOTICE),
     rpcUrl,
     walletConnectProjectId: process.env.NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID || undefined,
     factoryAddress: addr(process.env.NEXT_PUBLIC_FACTORY_ADDRESS),
@@ -129,16 +169,20 @@ export function envDefaults(): AppConfig {
     publisherUrl: url(process.env.NEXT_PUBLIC_PUBLISHER_URL),
     swarmGatewayUrl: url(process.env.NEXT_PUBLIC_SWARM_GATEWAY_URL),
     assetPacks: { stocks: swarmRef(process.env.NEXT_PUBLIC_STOCK_LOGOS_REF) },
+    reportsPackRef: swarmRef(process.env.NEXT_PUBLIC_REPORTS_PACK_REF),
     ensParentName: ensName(process.env.NEXT_PUBLIC_ENS_PARENT_NAME) ?? ENS_PARENT_NAME,
     profileRegistryAddress: addr(process.env.NEXT_PUBLIC_PROFILE_REGISTRY_ADDRESS),
     votingSchemeAddress: addr(process.env.NEXT_PUBLIC_VOTING_SCHEME_ADDRESS),
     takeoverGovernorAddress: addr(process.env.NEXT_PUBLIC_TAKEOVER_GOVERNOR_ADDRESS),
     curatorRegistryAddress: addr(process.env.NEXT_PUBLIC_CURATOR_REGISTRY_ADDRESS),
     zamaRelayerUrl: url(process.env.NEXT_PUBLIC_ZAMA_RELAYER_URL),
+    votingScheme: votingSchemeFor(chainId, schemeOf(process.env.NEXT_PUBLIC_VOTING_SCHEME)),
+    noirBallotProof: process.env.NEXT_PUBLIC_NOIR_BALLOT_PROOF !== "false",
     devPlainBallots: process.env.NEXT_PUBLIC_DEV_PLAIN_BALLOTS === "true",
     privateRpc: {
       network: isAnonNetworkId(network) ? network : "nym",
-      rpcUrls: defaultRpcUrls(rpcUrl, process.env.NEXT_PUBLIC_PRIVATE_RPC_URLS),
+      chainId,
+      rpcUrls: defaultRpcUrls(chainId, rpcUrl, process.env.NEXT_PUBLIC_PRIVATE_RPC_URLS),
     },
   };
 }
@@ -156,7 +200,9 @@ const httpUrl = z.string().url().refine((u) => /^https?:\/\//i.test(u), "must be
 const runtimeSchema = z
   .object({
     chainId: z.number().int().positive(),
-    indexerUrls: z.array(z.string().url()).min(1),
+    // May be empty: no indexer, chain reads only.
+    indexerUrls: z.array(z.string().url()),
+    siteNotice: z.string(),
     rpcUrl: z.string().url(),
     walletConnectProjectId: z.string(),
     factoryAddress: address,
@@ -167,12 +213,15 @@ const runtimeSchema = z
     publisherUrl: httpUrl,
     swarmGatewayUrl: httpUrl,
     assetPacks: z.object({ stocks: z.string().refine(isSwarmReference, "invalid swarm reference") }).partial(),
+    reportsPackRef: z.string().refine(isSwarmReference, "invalid swarm reference"),
     ensParentName: z.string().transform((v) => v.trim().toLowerCase()).refine((v) => ENS_NAME.test(v), "invalid ENS name"),
     profileRegistryAddress: address,
     votingSchemeAddress: address,
     takeoverGovernorAddress: address,
     curatorRegistryAddress: address,
     zamaRelayerUrl: httpUrl,
+    votingScheme: z.enum(["zama", "noir"]),
+    noirBallotProof: z.boolean(),
     privateRpc: z
       .object({
         network: z.enum(ANON_NETWORK_IDS as [AnonNetworkId, ...AnonNetworkId[]]),
@@ -190,9 +239,12 @@ export function mergeRuntimeConfig(defaults: AppConfig, raw: unknown): AppConfig
   const parsed = runtimeSchema.safeParse(raw);
   if (!parsed.success) return defaults;
   const r = parsed.data;
+  const chainId = r.chainId ?? defaults.chainId;
   return {
-    chainId: r.chainId ?? defaults.chainId,
+    chainId,
     indexerUrls: r.indexerUrls?.map((u) => u.replace(/\/$/, "")) ?? defaults.indexerUrls,
+    // An empty string in config.json clears a build-time notice.
+    siteNotice: r.siteNotice !== undefined ? notice(r.siteNotice) : defaults.siteNotice,
     rpcUrl: r.rpcUrl ?? defaults.rpcUrl,
     walletConnectProjectId: r.walletConnectProjectId ?? defaults.walletConnectProjectId,
     factoryAddress: addr(r.factoryAddress) ?? defaults.factoryAddress,
@@ -203,30 +255,38 @@ export function mergeRuntimeConfig(defaults: AppConfig, raw: unknown): AppConfig
     publisherUrl: url(r.publisherUrl) ?? defaults.publisherUrl,
     swarmGatewayUrl: url(r.swarmGatewayUrl) ?? defaults.swarmGatewayUrl,
     assetPacks: { stocks: swarmRef(r.assetPacks?.stocks) ?? defaults.assetPacks.stocks },
+    reportsPackRef: swarmRef(r.reportsPackRef) ?? defaults.reportsPackRef,
     ensParentName: r.ensParentName ?? defaults.ensParentName,
     profileRegistryAddress: addr(r.profileRegistryAddress) ?? defaults.profileRegistryAddress,
     votingSchemeAddress: addr(r.votingSchemeAddress) ?? defaults.votingSchemeAddress,
     takeoverGovernorAddress: addr(r.takeoverGovernorAddress) ?? defaults.takeoverGovernorAddress,
     curatorRegistryAddress: addr(r.curatorRegistryAddress) ?? defaults.curatorRegistryAddress,
     zamaRelayerUrl: url(r.zamaRelayerUrl) ?? defaults.zamaRelayerUrl,
+    // A config.json on another chain than the build gets that chain's scheme, unless it names one.
+    votingScheme: r.votingScheme ?? (chainId === defaults.chainId ? defaults.votingScheme : votingSchemeFor(chainId)),
+    noirBallotProof: r.noirBallotProof ?? defaults.noirBallotProof,
     // Build-time only: a published config.json cannot switch ballots to plaintext.
     devPlainBallots: defaults.devPlainBallots,
-    privateRpc: mergePrivateRpc(defaults, r.rpcUrl, r.privateRpc),
+    privateRpc: mergePrivateRpc(defaults, chainId, r.rpcUrl, r.privateRpc),
   };
 }
 
 function mergePrivateRpc(
   defaults: AppConfig,
+  chainId: number,
   rpcUrl: string | undefined,
   r: z.infer<typeof runtimeSchema>["privateRpc"],
 ): PrivateRpcConfig {
   const d = defaults.privateRpc;
+  // The build's list serves the build's chain; a config.json on another chain starts from that chain's public RPCs.
+  const fallback = chainId === defaults.chainId ? d.rpcUrls : publicRpcUrlsOf(chainId);
   return {
     network: r?.network ?? d.network,
+    chainId,
     specifier: addr(r?.specifier) ?? d.specifier,
     workerConfig: r?.workerConfig ?? d.workerConfig,
     // A runtime rpcUrl without an explicit list goes first, ahead of the public fallbacks.
-    rpcUrls: r?.rpcUrls?.map((u) => u.replace(/\/$/, "")) ?? (rpcUrl ? [rpcUrl, ...DEFAULT_PRIVATE_RPC_URLS] : d.rpcUrls),
+    rpcUrls: r?.rpcUrls?.map((u) => u.replace(/\/$/, "")) ?? (rpcUrl ? [rpcUrl, ...publicRpcUrlsOf(chainId)] : fallback),
     bootstrapRpcUrl: r?.bootstrapRpcUrl ?? d.bootstrapRpcUrl,
   };
 }
@@ -246,4 +306,20 @@ export async function loadRuntimeConfig(
   } catch {
     return defaults;
   }
+}
+
+/** Path of the publisher's Zama relayer proxy; the SDK appends `v2/...` to it. */
+export const ZAMA_RELAYER_PROXY_PATH = "/api/zama-relayer";
+
+/**
+ * The relayer URL handed to `@zama-fhe/sdk` (Zama ballots only; a Noir chain such as Base uses no relayer). Zama's mainnet relayer requires an API key, so on
+ * mainnet the default is the publisher's proxy (`<publisherUrl>/api/zama-relayer`), which adds it.
+ * An explicit `zamaRelayerUrl` wins; a trailing `/v2` is dropped because the SDK adds it. Undefined
+ * leaves the SDK's chain preset.
+ */
+export function zamaRelayerUrlFor(config: Pick<AppConfig, "chainId" | "publisherUrl" | "zamaRelayerUrl">): string | undefined {
+  const explicit = config.zamaRelayerUrl?.replace(/\/+$/, "").replace(/\/v2$/, "");
+  if (explicit) return explicit;
+  if (config.chainId === 1 && config.publisherUrl) return `${config.publisherUrl.replace(/\/+$/, "")}${ZAMA_RELAYER_PROXY_PATH}`;
+  return undefined;
 }

@@ -26,7 +26,7 @@ export interface HeroStatsInput {
   /** Small print after the price: the price in the quote asset and any thin-liquidity or closed-market note. */
   priceNote?: string;
   change24h: number | undefined;
-  /** Market cap text in the quote asset, or null when price or supply is unknown. */
+  /** Market cap in dollars ("~$1.2M"), or null when the price, supply or the quote's USD price is unknown (shown as a dash). */
   marketCap: string | null;
   holders: number | null;
   /** Dollars of fees credited to causes since launch; null when the indexer has no totals. */
@@ -112,7 +112,7 @@ export function TokenHero({
   );
 
   const statList = [
-    ...(stats.marketCap ? [{ label: "Market cap", value: stats.marketCap }] : []),
+    { label: "Market cap", value: stats.marketCap ?? "–" },
     ...(stats.raisedUsd !== null ? [{ label: "Raised for causes", value: stats.raisedUsd, format: { style: "currency", currency: "USD", maximumFractionDigits: 2 } as Intl.NumberFormatOptions, live: true }] : []),
     ...(stats.holders !== null ? [{ label: "Holders", value: stats.holders }] : []),
   ];

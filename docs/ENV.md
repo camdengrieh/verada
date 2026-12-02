@@ -59,12 +59,17 @@ root); see [OVERVIEW.md](OVERVIEW.md#one-command-pnpm-devup).
 ## Indexer
 
 Required to run Ponder (full descriptions in the [README](../services/indexer/README.md#environment)):
-`PONDER_RPC_URL_1`, `START_BLOCK`, and the contract addresses `FACTORY_ADDRESS`, `FEE_VAULT_ADDRESS`,
+`CHAIN_ID` (`1` default, or `8453` for Base) and its `PONDER_RPC_URL_<id>`. With no address variable
+set, the contracts and `START_BLOCK` come from the chain's bundled deployment record; otherwise
+`START_BLOCK` and all of the contract addresses `FACTORY_ADDRESS`, `FEE_VAULT_ADDRESS`,
 `FEE_CONSOLIDATOR_ADDRESS`, `QUOTE_REGISTRY_ADDRESS`, `CAUSE_REGISTRY_ADDRESS`, `EPOCH_GOVERNOR_ADDRESS`,
 `DONATION_DISTRIBUTOR_ADDRESS`, `TOKEN_REGISTRY_ADDRESS`, `CAUSE_CATALOG_ADDRESS`,
 `CURATOR_REGISTRY_ADDRESS`, `VOTING_SCHEME_ADDRESS`, `TAKEOVER_GOVERNOR_ADDRESS`. Optional:
 `ROTATION_GOVERNOR_ADDRESS` (live-donation tokens), `DATABASE_URL` (PGlite when unset),
-`DATABASE_SCHEMA` (required by `ponder start`), `PORT` (42069).
+`DATABASE_SCHEMA` (required by `ponder start`), `PORT` (42069), `VOTING_SCHEME_KIND`,
+`ETH_GET_LOGS_BLOCK_RANGE`, `POLLING_INTERVAL_MS`, `ENDAOMENT_ORG_DONATIONS` (`off` for RPCs that
+refuse address-less `eth_getLogs`), and on Base `ENS_RPC_URL` (Ethereum RPC for donor names) and
+`ETH_USD_POOL` (WETH/USDC pool TWAP, default the Base 0.05% pool).
 
 HTTP layer (all optional; defaults from `src/api/config.ts`):
 
@@ -76,6 +81,7 @@ HTTP layer (all optional; defaults from `src/api/config.ts`):
 | `MAX_URL_LENGTH` | `2048` | Longest accepted URL |
 | `ENDAOMENT_API_URL`, `ENDAOMENT_API_KEY` | production API, none | Endaoment search proxy; the key is secret and never returned |
 | `SEARCH_CACHE_TTL_SECONDS`, `SEARCH_CACHE_MAX_ENTRIES` | `300`, `500` | Search proxy cache |
+| `PRICE_FEED_DISABLED`, `ETH_PRICE_REFRESH_SECONDS` | unset (on), `90` | ETH/USD from CoinGecko (Coinbase fallback) in the API process, for ranking ETH amounts and `ethUsd` on `/api/stats`; `true` makes no outbound price calls |
 | `SSE_MAX_CLIENTS`, `SSE_POLL_MS`, `SSE_HEARTBEAT_MS`, `SSE_MAX_AGE_MS` | `500`, `2000`, `15000`, `300000` | Server-Sent Events stream limits |
 | `CATALOG_SOURCE` | none | Catalogue snapshot (directory or Swarm gateway URL, comma-separated for several); `/api/catalog/*` answers 503 without it |
 | `SWARM_GATEWAY_URL` | none | Gateway used to fetch curator reports for `/api/agents/...` |
@@ -99,6 +105,12 @@ Groups: uploads (`BEE_GATEWAY_URL`, `BEE_GATEWAY_AUTH_SECRET`, `BEE_STAMPS_URL`,
 `MAX_*_BYTES`), Arkiv mirror (`ARKIV_*`, `INDEXER_URL`), tally keeper (`KEEPER_*`, `ETH_RPC_URL`,
 governor and factory addresses, `ZAMA_RELAYER_*`) and the x402 facilitator (`X402_FACILITATOR_*`,
 `X402_ONECLAW_*`, `ONECLAW_BASE_URL`).
+
+Keeper retry cap: `KEEPER_BACKOFF_MAX_SECONDS` (60 to 21600) is the longest wait before a failing
+keeper step is retried. Unset, it is five `KEEPER_INTERVAL_SECONDS`, at least 600 and at most 21600
+(Base at a 120 s interval: 600 s). Keep it under a quarter of the governor's `tallyGrace`.
+`KEEPER_LOG_CONFIRMATIONS` (default 5, 0 to 1000) is how many blocks below the head the Noir ballot
+log scan stops, so its cache never holds logs that may still be reorged out.
 
 ## Release and curator tooling
 

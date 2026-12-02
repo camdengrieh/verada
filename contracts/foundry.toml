@@ -40,6 +40,37 @@ out = "out-hooks"
 cache_path = "cache-hooks"
 via_ir = false
 
+# Noir voting scheme prototype (docs/design/noir-voting-scheme.md). bb's generated Honk verifiers
+# need solc >= 0.8.27 and are compiled without via-IR; they live in noir/src so the default build
+# never compiles them. NoirVotingScheme itself (src/governance) builds under both profiles.
+#   FOUNDRY_PROFILE=noir forge test
+[profile.noir]
+src = "noir/src"
+test = "noir/test"
+script = "noir/script"
+out = "out-noir"
+cache_path = "cache-noir"
+solc_version = "0.8.27"
+via_ir = false
+# The ZK Honk verifier is 25,175 runtime bytes at 200 runs (over EIP-170) and 24,246 at 1 run
+# (+16k verify gas), so the verifiers are built and deployed with 1 run.
+optimizer_runs = 1
+fs_permissions = [{ access = "read", path = "./noir/test/fixtures" }]
+
+# Noir scheme with the real governors (via-IR, the repo's solc), e.g. the Base fork rehearsal.
+# The verifier comes from the noir profile's artifact, so build that profile first.
+#   FOUNDRY_PROFILE=noir forge build && FOUNDRY_PROFILE=noir-ir forge test --ffi
+[profile.noir-ir]
+src = "noir/test-ir"
+test = "noir/test-ir"
+script = "noir/test-ir"
+out = "out-noir-ir"
+cache_path = "cache-noir-ir"
+fs_permissions = [
+  { access = "read", path = "./noir/test/fixtures" },
+  { access = "read", path = "./out-noir" },
+]
+
 [rpc_endpoints]
 mainnet = "${ETH_RPC_URL}"
 

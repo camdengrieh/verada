@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { CATEGORIES } from "@varada/sdk";
 import { quoteInfo } from "@/lib/quote-info";
-import { buildImpact, causeNameOfOrg, causeNameOfSlug, focusCauseNames, poolFigures, toLive, usdcToUsd, type DonationRow } from "@/lib/token-data";
+import { buildImpact, causeNameOfOrg, causeNameOfSlug, focusCauseNames, poolFigures, toLive, usdcToUsd, waitingToGoOut, type DonationRow } from "@/lib/token-data";
 import { profileLinks, safeHref, untilText, usdText } from "@/lib/token-view";
 
 const A = `0x${"0a".repeat(32)}`;
@@ -151,5 +151,14 @@ describe("profile links and text", () => {
     expect(untilText(1_000, 2_000_000)).toBe("");
     expect(usdText(1234.5)).toBe("$1,234.50");
     expect(usdText(1_250_000, true)).toBe("$1.25M");
+  });
+});
+
+describe("waitingToGoOut", () => {
+  it("is what was credited to causes and not donated yet, never negative", () => {
+    // SheFi-like live token: 0.0788 ETH credited, nothing donated.
+    expect(waitingToGoOut(78_800_000_000_000_000n, 0n)).toBe(78_800_000_000_000_000n);
+    expect(waitingToGoOut(90_000_000n, 60_000_000n)).toBe(30_000_000n);
+    expect(waitingToGoOut(5n, 6n)).toBe(0n);
   });
 });

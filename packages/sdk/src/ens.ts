@@ -195,6 +195,12 @@ export function parseGatewayHostname(
       const agent = label.slice(0, -".agent".length);
       return { gateway, ensName, label: null, agent: isValidLabel(agent) ? agent : null };
     }
+    // `<label>.coin.<parent>`: a coin's page (coins resolve only under `coin.` on-chain).
+    if (label === COIN_NAMESPACE) return { gateway, ensName, label: null };
+    if (label.endsWith(`.${COIN_NAMESPACE}`) && !label.slice(0, -(COIN_NAMESPACE.length + 1)).includes(".")) {
+      const coin = label.slice(0, -(COIN_NAMESPACE.length + 1));
+      return { gateway, ensName, label: isValidLabel(coin) ? coin : null };
+    }
     if (label.includes(".")) return { gateway, ensName, label: null };
     return { gateway, ensName, label: isValidLabel(label) ? label : null };
   }

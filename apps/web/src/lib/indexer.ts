@@ -421,6 +421,35 @@ function toCatalogEntry(v: unknown): CatalogEntry | null {
   return { bucket, index, orgId: v.orgId, proof: strList(v.proof) ?? [] };
 }
 
+/** At most this many cause ids per `/api/catalog/causes` request (the route's own cap). */
+const CATALOG_CAUSES_MAX_IDS = 50;
+/**
+ * Encoded length budget of one request's `ids` value. The indexer refuses URLs over 2048
+ * characters (`MAX_URL_LENGTH`, 414) counting its own origin and path, and each 32-byte id costs 69
+ * encoded characters (66 plus `%2C`), so a full 32-option ballot in one request (about 2.2k) was
+ * refused and every option fell back to its hex id. 1400 leaves room for the origin and path.
+ */
+const CATALOG_CAUSES_QUERY_BUDGET = 1400;
+
+/** Cause ids split into requests that stay under the indexer's URL length limit and id cap. */
+export function catalogCauseChunks(ids: readonly string[]): string[][] {
+  const chunks: string[][] = [];
+  let cur: string[] = [];
+  let len = 0;
+  for (const id of ids) {
+    const cost = encodeURIComponent(id).length + (cur.length ? 3 : 0);
+    if (cur.length && (cur.length >= CATALOG_CAUSES_MAX_IDS || len + cost > CATALOG_CAUSES_QUERY_BUDGET)) {
+      chunks.push(cur);
+      cur = [];
+      len = 0;
+    }
+    len += encodeURIComponent(id).length + (cur.length ? 3 : 0);
+    cur.push(id);
+  }
+  if (cur.length) chunks.push(cur);
+  return chunks;
+}
+
 const items = <T>(v: unknown, f: (x: unknown) => T | null): T[] =>
   isRecord(v) && Array.isArray(v.items) ? v.items.map(f).filter((x): x is T => x !== null) : [];
 
@@ -768,7 +797,6 @@ export class IndexerClient {
     readonly baseUrls: string[],
     opts: IndexerClientOptions = {},
   ) {
-    if (baseUrls.length === 0) throw new Error("No indexer URLs configured");
     this.fetchImpl = opts.fetchImpl ?? ((...a) => fetch(...a));
     const t = opts.timeoutMs ?? 8000;
     this.timeoutMs = typeof t === "function" ? t : () => t;
@@ -779,6 +807,10 @@ export class IndexerClient {
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== "") qs.set(k, String(v));
     const suffix = `${path}${qs.size ? `?${qs}` : ""}`;
+    // No indexer configured: fail the request (callers fall back to chain reads or show their
+    // unavailable state) rather than the constructor, which runs while the app renders and took
+    // down every page with an "Application error".
+    if (this.baseUrls.length === 0) throw new IndexerError("No indexer configured");
     let lastError: unknown;
     for (let i = 0; i < this.baseUrls.length; i++) {
       const idx = (this.preferred + i) % this.baseUrls.length;
@@ -945,10 +977,10 @@ export class IndexerClient {
   async catalogCauses(causeIds: string[]): Promise<Map<string, CatalogOrg>> {
     const out = new Map<string, CatalogOrg>();
     const ids = [...new Set(causeIds.map((c) => c.toLowerCase()))];
-    for (let i = 0; i < ids.length; i += 50) {
-      const v = await this.orUnavailable(() => this.get("/api/catalog/causes", { ids: ids.slice(i, i + 50).join(",") }));
-      for (const o of items(v, toCatalogOrg)) out.set(o.causeId, o);
-    }
+    const pages = await Promise.all(
+      catalogCauseChunks(ids).map((chunk) => this.orUnavailable(() => this.get("/api/catalog/causes", { ids: chunk.join(",") }))),
+    );
+    for (const v of pages) for (const o of items(v, toCatalogOrg)) out.set(o.causeId, o);
     return out;
   }
 

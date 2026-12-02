@@ -10,11 +10,11 @@ import { CircleAlert, Coins, Search } from "@varada/ui/components/ui/icons";
 import { ModeBadge } from "@varada/ui/components/varada/mode-badge";
 import { PairChip } from "@varada/ui/components/varada/pair-chip";
 import { PriceChange } from "@varada/ui/components/varada/price-change";
-import { TokenCard, type TokenSummary as CardToken } from "@varada/ui/components/varada/token-card";
+import { TokenCard, TokenStatusBadge, type TokenSummary as CardToken } from "@varada/ui/components/varada/token-card";
 import { TokenRow } from "@varada/ui/components/varada/token-row";
 import { CauseChip } from "@varada/ui/components/varada/cause-chip";
 import type { DiscoverToken } from "@/lib/discover-client";
-import { givingOf, maxRaisedOf, quoteUsdValue, toCardToken, tokenPath, type CardContext } from "@/lib/discover";
+import { givingOf, maxRaisedOf, quoteUsdValue, raisedScaled, toCardToken, tokenPath, type CardContext } from "@/lib/discover";
 import { formatUsdPrice } from "@/lib/token-market";
 import { compact, formatSmallNumber, timeAgo, unitsToNumber } from "@/lib/format";
 import { useSentinel } from "./hooks";
@@ -107,11 +107,13 @@ function tableRows(tokens: readonly DiscoverToken[], ctx: CardContext, href: (pa
       change: m?.change24h ?? -Infinity,
       price: m?.price != null ? m.price * k : -1,
       priceUsd: m?.price != null && m.quote ? quoteUsdValue(m.price, m.quote, ctx) : null,
-      cap: m && m.price !== null && m.supply !== null ? m.price * unitsToNumber(m.supply, 18) * k : -1,
+      // Market cap is dollars only: unpriced quotes sort last, like the dash they show.
+      cap: m && m.price !== null && m.supply !== null && perQuote !== null ? m.price * unitsToNumber(m.supply, 18) * perQuote : -1,
       volume: m ? unitsToNumber(m.volume24hQuote, qd) * k : -1,
       liquidity: m ? unitsToNumber(m.quoteInPool, qd) * k : -1,
       holders: m?.holders ?? -1,
-      raised: unitsToNumber(t.raised, 6),
+      // Dollars in USDC base units, so an ETH-donation token (wei) sorts against USDC ones.
+      raised: unitsToNumber(raisedScaled(t, ctx.ethUsd), 6),
       age: t.createdAt ?? 0,
     };
   });
@@ -168,7 +170,7 @@ function buildColumns(nowSeconds: number) {
       meta: { numeric: true, priority: 2, label: "24h change" },
       cell: ({ row }) => <PriceChange value={row.original.token.market?.change24h ?? null} />,
     }),
-    col.accessor("cap", { header: "Market cap", meta: { numeric: true, priority: 4, label: "Market cap in its pair" }, cell: ({ row }) => (row.original.token.market ? row.original.card.marketCap : dash) }),
+    col.accessor("cap", { header: "Market cap", meta: { numeric: true, priority: 4, label: "Market cap in dollars" }, cell: ({ row }) => (row.original.cap >= 0 ? row.original.card.marketCap : dash) }),
     col.accessor("volume", { header: "Volume 24h", meta: { numeric: true, priority: 4, label: "Volume over 24 hours in its pair" }, cell: ({ row }) => (row.original.token.market ? row.original.card.volume24h : dash) }),
     col.accessor("liquidity", { header: "Liquidity", meta: { numeric: true, priority: 5, label: "Quote asset in the pool" }, cell: ({ row }) => (row.original.token.market ? row.original.card.liquidity : dash) }),
     col.accessor("holders", { header: "Holders", meta: { numeric: true, priority: 5, label: "Holders" }, cell: ({ row }) => (row.original.token.market?.holders == null ? dash : compact(row.original.token.market.holders)) }),
@@ -185,6 +187,7 @@ function buildColumns(nowSeconds: number) {
       cell: ({ row }) => (
         <span className="flex flex-col items-start gap-1">
           <ModeBadge giving={givingOf(row.original.token)} />
+          {row.original.card.status ? <TokenStatusBadge status={row.original.card.status} /> : null}
           {row.original.card.causeLabel ? <span className="text-xs text-ink-muted">{row.original.card.causeLabel}</span> : <CauseChip cause={row.original.card.cause} size="sm" />}
         </span>
       ),
@@ -224,12 +227,14 @@ export interface TokenResultsProps {
   /** The scroller holding the list, when it is not the page (pull to refresh on phones). */
   scrollRoot?: Element | null;
   footer?: ReactNode;
+  /** Load the next page when the end of the list scrolls into view (default true); the button stays either way. */
+  autoLoad?: boolean;
 }
 
 /** Cards, compact rows or the sortable table, with an infinite-scroll sentinel and a Load more button. */
-export function TokenResults({ tokens, ctx, view, href, nowSeconds, hasMore, loadingMore, onLoadMore, scrollRoot, footer }: TokenResultsProps) {
+export function TokenResults({ tokens, ctx, view, href, nowSeconds, hasMore, loadingMore, onLoadMore, scrollRoot, footer, autoLoad = true }: TokenResultsProps) {
   const full: CardContext = useMemo(() => ({ ...ctx, maxRaised: maxRaisedOf(tokens, ctx.ethUsd) }), [ctx, tokens]);
-  const sentinel = useSentinel(onLoadMore, hasMore && !loadingMore, scrollRoot);
+  const sentinel = useSentinel(onLoadMore, autoLoad && hasMore && !loadingMore, scrollRoot);
   const go = (path: string) => () => {
     window.location.href = href(path);
   };

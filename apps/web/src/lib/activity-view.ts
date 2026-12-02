@@ -1,8 +1,9 @@
 import type { ActivityItem as FeedRow } from "@varada/ui/components/data/activity-list";
 import type { ActivityContext } from "./activity";
 import { formatDonation, formatQuote, formatQuoteAsUsd, timeAgo, unitsToNumber } from "./format";
-import { donationAssetOrDefault, EXTERNAL_ADDRESSES } from "@varada/sdk";
+import { donationAssetOrDefault } from "@varada/sdk";
 import type { ActivityItem } from "./indexer";
+import { appExternal } from "./app-chain";
 
 const short = (v: string) => (v.length > 12 ? `${v.slice(0, 6)}...${v.slice(-4)}` : v);
 const dollar = (s: string | undefined) => (s ? `$${s.replace(/^\$/, "")}` : "a coin");
@@ -10,7 +11,7 @@ const bigOf = (v: unknown): bigint | null =>
   typeof v === "string" && /^\d+$/.test(v) ? BigInt(v) : typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? BigInt(v) : null;
 /** A money amount of an item in its token's donation asset (the indexer tags items with `donationAsset`). */
 function donationText(item: ActivityItem, amount: bigint, ctx?: ActivityContext): string {
-  const ethUsd = ctx?.usdOf?.(EXTERNAL_ADDRESSES.weth)?.priceUsd ?? null;
+  const ethUsd = ctx?.usdOf?.(appExternal().weth)?.priceUsd ?? null;
   return formatDonation(amount, donationAssetOrDefault(item.data.donationAsset), ethUsd);
 }
 const iso = (t: number | undefined) => (t === undefined ? undefined : new Date(t * 1000).toISOString());

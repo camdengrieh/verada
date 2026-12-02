@@ -7,7 +7,9 @@
     "build": "tsc -p tsconfig.json --noEmit",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "synth": "cdk synth",
-    "test": "jest"
+    "test": "jest",
+    "test:scripts": "node --test scripts/",
+    "base-rollout": "node scripts/base-rollout.mjs"
   },
   "dependencies": {
     "aws-cdk-lib": "2.170.0",

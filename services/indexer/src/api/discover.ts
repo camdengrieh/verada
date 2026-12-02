@@ -1,6 +1,8 @@
-import { ALL_CATEGORIES_MASK, ALL_REGIONS_MASK, categorySlugs, donationAssetOrDefault, regionSlugs, type DonationAsset } from "@varada/sdk";
+import { ALL_CATEGORIES_MASK, ALL_REGIONS_MASK, categorySlugs, donationAssetOrDefault, regionSlugs, type DonationAsset, type EpochSegment } from "@varada/sdk";
 import type { Hex } from "viem";
 import { periodLength } from "../rotation-schedule";
+import { DEFAULT_ETH_USD_REFERENCE, ethAsUsdc } from "./cause-totals";
+import { currentEpochOf, scheduleWindow } from "./timing";
 import type { TokenRow } from "./types";
 
 /**
@@ -14,6 +16,12 @@ export type DiscoverSort = (typeof DISCOVER_SORTS)[number];
 
 export interface DiscoverQuery {
   sort: DiscoverSort;
+  /**
+   * USD per ETH for `raised`: ETH-donation tokens' wei are compared with USDC-donation tokens'
+   * 6-decimal units at this price. Unset: `DEFAULT_ETH_USD_REFERENCE`, the same fixed reference the
+   * cause leaderboard falls back to (raw base units would rank any ETH token above every USDC one).
+   */
+  ethUsd?: number;
   mode?: "weekly" | "live";
   /** Rotation periods (0 = 1h, 1 = 12h, 2 = 1d, 3 = 3d, 4 = 1w) of live tokens; weekly tokens never match. */
   periods?: number[];
@@ -45,7 +53,7 @@ export interface DiscoverHourRow {
 export interface DiscoverSource {
   tokens: TokenRow[];
   fees: { token: Hex; causeAmount: bigint; platformAmount: bigint; collections: number }[];
-  markets: { token: Hex; quote: Hex; tokenIsCurrency0: boolean }[];
+  markets: { token: Hex; quote: Hex; tokenIsCurrency0: boolean; launchSqrtPriceX96?: bigint | null }[];
   quoteDecimals: { asset: Hex; decimals: number }[];
   stats: { token: Hex; trades: number; lastSqrtPriceX96: bigint; lastTick: number; lastTradeAt: bigint }[];
   /** Hour rows inside the 24h window (any order). */
@@ -55,14 +63,48 @@ export interface DiscoverSource {
   holders: { token: Hex; holders: number; supply: bigint }[];
   live: { token: Hex; quote: Hex | null; initialPeriod: number | null }[];
   liveSchedules: { token: Hex; period: number; hasPending: boolean; pendingPeriod: number; switchAt: bigint | null }[];
+  /**
+   * Live vault ledger summed per token (`live_cause_total` over its causes): cause share credited
+   * (`Credited`, donated or still pending in the vault) and the platform share, in the donation asset.
+   */
+  liveCredits: { token: Hex; causeShare: bigint; platform: bigint }[];
+  /** The governor's epoch schedule (empty until seen live: no ballot state then). */
+  schedule?: readonly EpochSegment[];
+  /** `epoch` rows of the current epoch (any token; tokens with no row have no ballot yet). */
+  epochs?: { token: Hex; epoch: bigint; prepared: boolean; opened: boolean }[];
 }
 
 export type DiscoverMode = { kind: "weekly" } | { kind: "live"; period: number; periodSeconds: number };
 
+/**
+ * A weekly token's current-epoch ballot, as the governor sees it. Ballots are refused until
+ * `openEpoch` / `prepareBallot` ran for the epoch (no lazy opening), and anyone may send either
+ * while the epoch is current and its ballot is not prepared (`_checkPreparable`):
+ * - `openable`: not prepared yet, so anyone can open it now;
+ * - `open`: prepared and its poll opened, voting from `votingOpensAt` (the trading phase);
+ * - `voting`: open and ballots are accepted now;
+ * - `no_ballot`: prepared with too few options, so the poll never opens this epoch.
+ */
+export type BallotState = "openable" | "open" | "voting" | "no_ballot";
+
+export interface DiscoverBallot {
+  epoch: bigint;
+  state: BallotState;
+  votingOpensAt: bigint;
+  endsAt: bigint;
+}
+
+/** Ballot state of epoch row `row` (absent: nothing happened yet) at `nowSec` inside its window. */
+export function ballotStateOf(row: { prepared: boolean; opened: boolean } | undefined, votingOpensAt: bigint, nowSec: bigint): BallotState {
+  if (row?.opened) return nowSec >= votingOpensAt ? "voting" : "open";
+  if (row?.prepared) return "no_ballot";
+  return "openable";
+}
+
 export interface DiscoverMarket {
   quote: Hex | null;
   quoteDecimals: number | null;
-  /** Quote per whole token at the last trade; null before the first trade. */
+  /** Quote per whole token at the last trade, else the pool's launch price; null when neither is indexed. */
   price: number | null;
   /** Percent change from the first trade price in the last 24 hours; null without trades in the window. */
   change24h: number | null;
@@ -94,11 +136,17 @@ export interface DiscoverItem {
   donationAsset: DonationAsset;
   createdAt: bigint;
   focus: { categoryMask: bigint; regionMask: number; categories: string[]; regions: string[] } | null;
-  /** Donation-asset units credited to causes so far. */
+  /**
+   * Donation-asset units credited to causes so far, paid out or not: weekly cause pool deposits
+   * (`FeesCollected`, settled or still waiting for the vote) plus the live vault's credited cause
+   * share (donated or pending). Fees not yet collected or converted into the donation asset are not counted.
+   */
   raised: bigint;
   platformFees: bigint;
   mode: DiscoverMode;
   market: DiscoverMarket;
+  /** The current epoch's ballot; null for live-donation tokens or before the epoch schedule is known. */
+  ballot: DiscoverBallot | null;
 }
 
 const tickRatio = (ticks: number) => 1.0001 ** ticks;
@@ -133,7 +181,11 @@ export function joinDiscover(src: DiscoverSource, nowSec: bigint): DiscoverItem[
   const holders = index(src.holders);
   const live = index(src.live);
   const schedules = index(src.liveSchedules);
+  const credits = index(src.liveCredits);
   const decimals = new Map(src.quoteDecimals.map((q) => [lc(q.asset), q.decimals]));
+  const current = currentEpochOf(src.schedule ?? [], nowSec);
+  const win = current === null ? null : scheduleWindow(src.schedule ?? [], current);
+  const epochRows = index((src.epochs ?? []).filter((e) => e.epoch === current));
   const hoursBy = new Map<string, DiscoverHourRow[]>();
   for (const h of src.hours) {
     const k = lc(h.token);
@@ -159,6 +211,7 @@ export function joinDiscover(src: DiscoverSource, nowSec: bigint): DiscoverItem[
       const flow = flows.get(k);
       const h = holders.get(k);
       const fee = fees.get(k);
+      const credit = credits.get(k);
       const period = s ? (s.hasPending && s.switchAt !== null && s.switchAt <= nowSec ? s.pendingPeriod : s.period) : (l?.initialPeriod ?? 4);
       const first = hrs[0];
       return {
@@ -175,13 +228,20 @@ export function joinDiscover(src: DiscoverSource, nowSec: bigint): DiscoverItem[
           t.categoryMask !== null && t.regionMask !== null
             ? { categoryMask: t.categoryMask, regionMask: t.regionMask, categories: categorySlugs(t.categoryMask), regions: regionSlugs(t.regionMask) }
             : null,
-        raised: fee?.causeAmount ?? 0n,
-        platformFees: fee?.platformAmount ?? 0n,
+        raised: (fee?.causeAmount ?? 0n) + (credit?.causeShare ?? 0n),
+        platformFees: (fee?.platformAmount ?? 0n) + (credit?.platform ?? 0n),
         mode: l ? { kind: "live", period, periodSeconds: Number(periodLength(period)) } : { kind: "weekly" },
         market: {
           quote,
           quoteDecimals: qd,
-          price: stat && qd !== null && isC0 !== null ? priceOf(stat.lastSqrtPriceX96, isC0, qd) : null,
+          price:
+            qd === null || isC0 === null
+              ? null
+              : stat
+                ? priceOf(stat.lastSqrtPriceX96, isC0, qd)
+                : m?.launchSqrtPriceX96
+                  ? priceOf(m.launchSqrtPriceX96, isC0, qd)
+                  : null,
           change24h: stat && first && isC0 !== null ? changeFromTicks(first.openTick, stat.lastTick, isC0) : null,
           volume24hQuote,
           trades24h: buys24h + sells24h,
@@ -193,6 +253,10 @@ export function joinDiscover(src: DiscoverSource, nowSec: bigint): DiscoverItem[
           holders: h?.holders ?? null,
           supply: h?.supply ?? null,
         },
+        ballot:
+          !l && win
+            ? { epoch: win.epoch, state: ballotStateOf(epochRows.get(k), win.votingOpensAt, nowSec), votingOpensAt: win.votingOpensAt, endsAt: win.end }
+            : null,
       };
     })
     .sort((a, b) => (a.createdAt === b.createdAt ? (a.address < b.address ? 1 : -1) : a.createdAt > b.createdAt ? -1 : 1));
@@ -219,13 +283,23 @@ function matches(i: DiscoverItem, q: DiscoverQuery): boolean {
 
 const byNew = (a: DiscoverItem, b: DiscoverItem) => (a.createdAt === b.createdAt ? 0 : a.createdAt > b.createdAt ? -1 : 1);
 
+/** `raised` in USD as USDC base units (6 decimals): ETH-donation tokens' wei converted at `ethUsd`. */
+export function raisedUsdc(i: Pick<DiscoverItem, "raised" | "donationAsset">, ethUsd: number): bigint {
+  return i.donationAsset === "eth" ? ethAsUsdc(i.raised, ethUsd) : i.raised;
+}
+
 /** Sort order of each tab; newest first breaks every tie. */
-function compare(sort: DiscoverSort): (a: DiscoverItem, b: DiscoverItem) => number {
+function compare(sort: DiscoverSort, ethUsd: number): (a: DiscoverItem, b: DiscoverItem) => number {
   switch (sort) {
     case "new":
       return byNew;
     case "raised":
-      return (a, b) => (a.raised === b.raised ? byNew(a, b) : a.raised > b.raised ? -1 : 1);
+      // USD value, so USDC and ETH donation tokens rank on one scale.
+      return (a, b) => {
+        const x = raisedUsdc(a, ethUsd);
+        const y = raisedUsdc(b, ethUsd);
+        return x === y ? byNew(a, b) : x > y ? -1 : 1;
+      };
     case "holders":
       return (a, b) => (b.market.holders ?? 0) - (a.market.holders ?? 0) || byNew(a, b);
     case "change":
@@ -237,7 +311,7 @@ function compare(sort: DiscoverSort): (a: DiscoverItem, b: DiscoverItem) => numb
 }
 
 export function filterAndPage(items: readonly DiscoverItem[], q: DiscoverQuery): { items: DiscoverItem[]; total: number; nextOffset: number | null } {
-  const rows = items.filter((i) => matches(i, q)).sort(compare(q.sort));
+  const rows = items.filter((i) => matches(i, q)).sort(compare(q.sort, q.ethUsd ?? DEFAULT_ETH_USD_REFERENCE));
   const page = rows.slice(q.offset, q.offset + q.limit);
   const end = q.offset + page.length;
   return { items: page, total: rows.length, nextOffset: end < rows.length ? end : null };

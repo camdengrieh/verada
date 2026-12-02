@@ -144,6 +144,36 @@ describe("https and cors configuration", () => {
     expect(() => build({ ...HTTPS, indexerCatalogSource: `${src},http://x.example` })).toThrow(/indexerCatalogSource/);
     expect(() => build({ ...HTTPS, indexerCatalogSource: `${src},` })).toThrow(/indexerCatalogSource/);
   });
+  test("indexer memory: 4 GiB at 1 vCPU by default, heap limit three quarters of it, Fargate sizes only", () => {
+    const heapOf = (t: Template) => {
+      const [td] = Object.values(t.findResources("AWS::ECS::TaskDefinition")) as any[];
+      const env = td.Properties.ContainerDefinitions[0].Environment as { Name: string; Value: string }[];
+      return env.find((e) => e.Name === "NODE_OPTIONS")?.Value;
+    };
+    const dflt = Template.fromStack(build({ ...HTTPS }).indexer);
+    dflt.hasResourceProperties("AWS::ECS::TaskDefinition", { Cpu: "1024", Memory: "4096", RequiresCompatibilities: ["FARGATE"] });
+    expect(heapOf(dflt)).toBe("--max-old-space-size=3072");
+    const big = Template.fromStack(build({ ...HTTPS, indexerMemoryMiB: "8192" }).indexer);
+    big.hasResourceProperties("AWS::ECS::TaskDefinition", { Cpu: "1024", Memory: "8192" });
+    expect(heapOf(big)).toBe("--max-old-space-size=6144");
+    // 2048 is still a valid Fargate size (no catalogue); its heap limit is the ~1.5 GiB floor.
+    expect(heapOf(Template.fromStack(build({ ...HTTPS, indexerMemoryMiB: "2048" }).indexer))).toBe("--max-old-space-size=1536");
+    for (const bad of ["1024", "3000", "9216", "4096.5", "-4096", "4GB"]) {
+      expect(() => build({ ...HTTPS, indexerMemoryMiB: bad })).toThrow(/indexerMemoryMiB/);
+    }
+  });
+  test("indexer memory: synth warns when it is too small for the catalogue snapshots", () => {
+    const src = "https://swarm.example.com/bzz/" + "ab".repeat(32);
+    const prev = "https://swarm.example.com/bzz/" + "cd".repeat(32);
+    const warnings = (ctx: Record<string, string>) =>
+      Annotations.fromStack(build({ ...HTTPS, ...ctx }).indexer).findWarning("*", Match.stringLikeRegexp("indexerMemoryMiB"));
+    expect(warnings({})).toHaveLength(0);
+    expect(warnings({ indexerMemoryMiB: "2048" })).toHaveLength(0);
+    expect(warnings({ indexerCatalogSource: src })).toHaveLength(0);
+    expect(warnings({ indexerCatalogSource: src, indexerMemoryMiB: "2048" })).toHaveLength(1);
+    expect(warnings({ indexerCatalogSource: `${src},${prev}` })).toHaveLength(1);
+    expect(warnings({ indexerCatalogSource: `${src},${prev}`, indexerMemoryMiB: "6144" })).toHaveLength(0);
+  });
   test("hosted zone: stack creates a DNS-validated certificate and the alias record", () => {
     const b = build({
       ...HTTPS,
@@ -836,6 +866,13 @@ describe("publisher", () => {
     for (const k of ["VOTING_SCHEME_ADDRESS", "TAKEOVER_GOVERNOR_ADDRESS", "ROTATION_GOVERNOR_ADDRESS", "ZAMA_RELAYER_URL", "SITE_FEED_OWNER", "SITE_FEED_MANIFEST"]) {
       expect(d).not.toHaveProperty(k);
     }
+    // Without the keeper the key is absent unless the browser relayer proxy is on.
+    const noKey = Object.fromEntries(container(t).Secrets.map((x: any) => [x.Name, x.ValueFrom]));
+    expect(noKey).not.toHaveProperty("ZAMA_RELAYER_API_KEY");
+    const proxied = container(Template.fromStack(build({ zamaRelayerProxyEnabled: "true" }).publisher));
+    const proxySecrets = Object.fromEntries(proxied.Secrets.map((x: any) => [x.Name, JSON.stringify(x.ValueFrom)]));
+    expect(proxySecrets.ZAMA_RELAYER_API_KEY).toContain("secret:varada/dev/publisher:zamaRelayerApiKey::");
+    expect(() => build({ zamaRelayerProxyEnabled: "maybe" })).toThrow(/zamaRelayerProxyEnabled/);
     expect(() => build({ keeperEnabled: "true" })).toThrow(/keeperEnabled.*votingSchemeAddress/);
     expect(() => build({ keeperDryRun: "maybe" })).toThrow(/keeperDryRun/);
     expect(() => build({ zamaRelayerUrl: "ftp://x" })).toThrow(/zamaRelayerUrl/);

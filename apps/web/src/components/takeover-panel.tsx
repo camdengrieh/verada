@@ -18,6 +18,7 @@ import { useWalletGate } from "@/components/governance/use-wallet-gate";
 import { useCastBallot } from "@/components/use-cast-ballot";
 import { errorText, formatTime, sameAddress, shortAddress, TxStatus, useTx } from "@/components/use-tx";
 import { createAccountClient } from "@/lib/account-reads";
+import { appChainOf } from "@/lib/app-chain";
 import { runHoldScanStep } from "@/lib/hold-scan";
 import { loadTakeovers } from "@/lib/data";
 import type { TakeoverItem } from "@/lib/indexer";
@@ -181,7 +182,7 @@ function ActiveProposal({ governor, token, proposal: p, quorumBps }: { governor:
       : !account
         ? "Connect a wallet to vote."
         : gate.wrongChain
-          ? "Switch your wallet to Ethereum mainnet to vote."
+          ? `Switch your wallet to ${appChainOf(config.chainId).name} to vote.`
           : voted
             ? "You have voted on this proposal."
             : mine.data && mine.data.weight === 0n

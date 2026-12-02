@@ -14,6 +14,7 @@ import { useWalletGate } from "@/components/governance/use-wallet-gate";
 import { useAppConfig, useDeps, usePrivateRpc } from "@/components/providers";
 import { errorText, sameAddress, TxStatus, useTx } from "@/components/use-tx";
 import { createAccountClient } from "@/lib/account-reads";
+import { appChainOf } from "@/lib/app-chain";
 import { allowanceRequest, approveRequest, donateRequest, needsApproval, usdcAddress, usdcBalanceRequest } from "@/lib/vault";
 
 /** One cause of the gift: its agent's category bit, the vault the indexer lists, and its share. */
@@ -127,7 +128,7 @@ export function SplitDonate({ targets, credit, invalid }: { targets: readonly Sp
                     : !account
                       ? { text: "Connect a wallet to donate." }
                       : gate.wrongChain
-                        ? { text: "Your wallet is on a different network than Varada. Switch to Ethereum mainnet to donate." }
+                        ? { text: `Your wallet is on a different network than Varada. Switch to ${appChainOf(config.chainId).name} to donate.` }
                         : !funds.data
                           ? funds.error
                             ? { text: `Could not read your USDC balance and allowances: ${errorText(funds.error)}`, alert: true, retry: () => void funds.refetch() }

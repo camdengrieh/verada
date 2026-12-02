@@ -23,6 +23,8 @@ export interface ActivityStreamOptions {
  * is unavailable or keeps failing. Returns an unsubscribe function.
  */
 export function subscribeActivity(client: IndexerClient, opts: ActivityStreamOptions): () => void {
+  // No indexer configured: nothing to stream or poll (and no "undefined/api/activity/stream" request).
+  if (client.baseUrls.length === 0) return () => {};
   let stopped = false;
   let es: EventSource | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;

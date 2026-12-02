@@ -8,13 +8,12 @@ import { ModeBadge, type LiveCadence } from "@varada/ui/components/varada/mode-b
 import { QuoteAssetIdentity } from "@varada/ui/components/varada/quote-asset";
 import { ConnectButton } from "@/components/connect-button";
 import { useAppConfig } from "@/components/providers";
-import { UsdEquiv } from "@/components/usd-equiv";
 import { useUsdQuotes } from "@/hooks/use-usd-quotes";
 import { usdNotes, type UsdQuote } from "@varada/sdk";
-import { formatDuration, formatEth, formatGwei, formatQuoteAmount } from "@/lib/launch-format";
-import { marketCapFromTick, priceFromTick, ROTATIONS, startTickFromMarketCap } from "@/lib/launch";
+import { formatDuration, formatEth, formatGwei, formatQuoteAmount, formatUsdWhole } from "@/lib/launch-format";
+import { ROTATIONS } from "@/lib/launch";
 import { launchErrorHelp } from "@/lib/launch-errors";
-import type { WizardState } from "@/lib/launch-steps";
+import { capMode, realisedCap, startTickOf, type WizardState } from "@/lib/launch-steps";
 import type { AppQuoteAsset } from "@/lib/quote-assets";
 import { causeNameOf } from "./focus-step";
 
@@ -70,7 +69,8 @@ export function ReviewStep({
   const label = input.label.trim();
   const live = input.mode === "live";
   const rotation = ROTATIONS.find((r) => r.key === input.rotation);
-  const tick = startTickFromMarketCap(Number(state.marketCap));
+  const tick = startTickOf(state);
+  const real = tick === null ? null : realisedCap(tick, capMode(state) === "usd" ? state.quotePriceUsd : null);
   const symbol = quote?.symbol ?? "quote";
   const base = Number(input.baseFeeBps);
   const start = Number(input.sniperFeeStartBps);
@@ -106,18 +106,19 @@ export function ReviewStep({
         </Row>
         <Row label="Pair" editStep={2} onEdit={onEdit}>
           {quote ? <QuoteAssetIdentity asset={quote} size={32} plain compactMeta /> : <span className="font-mono text-xs">{input.quoteAsset}</span>}
-          {tick !== null ? (
-            <span className="mt-1 block text-sm font-normal text-ink-soft">
-              Starts at <span className="num">{formatQuoteAmount(marketCapFromTick(tick))}</span> {symbol} market cap
-              {usd ? (
+          {tick !== null && real !== null ? (
+            <span className="mt-1 block text-sm font-normal text-ink-soft" data-testid="review-cap">
+              {real.usd !== null ? (
                 <>
-                  {" "}
-                  (<UsdEquiv units={marketCapFromTick(tick)} usd={usd} />)
+                  Starts at <span className="num font-semibold text-ink">&asymp; {formatUsdWhole(real.usd)}</span> market cap (<span className="num">{formatQuoteAmount(real.quote)}</span> {symbol},{" "}
                 </>
-              ) : null}{" "}
-              (<span className="num">{formatQuoteAmount(priceFromTick(tick))}</span> {symbol} per token, tick{" "}
-              <span className="num">{tick.toLocaleString("en-US")}</span>)
-              {usd ? <UsdNotes usd={usd} /> : null}
+              ) : (
+                <>
+                  Starts at <span className="num">{formatQuoteAmount(real.quote)}</span> {symbol} market cap (
+                </>
+              )}
+              <span className="num">{formatQuoteAmount(real.price)}</span> {symbol} per token, tick <span className="num">{tick.toLocaleString("en-US")}</span>)
+              {real.usd !== null && usd ? <UsdNotes usd={usd} /> : null}
             </span>
           ) : null}
         </Row>

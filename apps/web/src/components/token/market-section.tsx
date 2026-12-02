@@ -81,8 +81,9 @@ export function metricList(opts: {
       approx,
       lead: true,
     });
-    const cap = figures.marketCap !== null ? figures.marketCap * k : null;
-    out.push({ key: "mcap", label: suffix("Market cap"), value: cap, format: unit(cap ?? 1, true), hint: secondary(figures.marketCap), approx });
+    // Market cap is dollars only: unpriced quote assets show "–", never a quote-asset figure.
+    const cap = figures.marketCap !== null && perQuote !== null ? figures.marketCap * perQuote : null;
+    out.push({ key: "mcap", label: "Market cap", value: cap, format: USD_COMPACT, hint: cap !== null ? secondary(figures.marketCap) : undefined, approx: cap !== null && approx });
     out.push({
       key: "volume",
       label: suffix("Volume 24h"),

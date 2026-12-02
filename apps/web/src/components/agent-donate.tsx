@@ -17,6 +17,7 @@ import { useWalletGate } from "@/components/governance/use-wallet-gate";
 import { useAppConfig, useDeps, usePrivateRpc } from "@/components/providers";
 import { errorText, sameAddress, TxStatus, useTx } from "@/components/use-tx";
 import { createAccountClient } from "@/lib/account-reads";
+import { appChainOf } from "@/lib/app-chain";
 import { allowanceRequest, approveRequest, donateRequest, needsApproval, parseUsdcInput, usdcAddress, usdcBalanceRequest } from "@/lib/vault";
 
 /** Why the form cannot send: shown as a note, or as an alert (with an optional retry) when something is wrong. */
@@ -135,7 +136,7 @@ export function AgentDonatePanel({ categoryBit, vault, name }: { categoryBit: nu
                 : !account
                   ? { text: "Connect a wallet to donate." }
                   : gate.wrongChain
-                    ? { text: "Your wallet is on a different network than Varada. Switch to Ethereum mainnet to donate." }
+                    ? { text: `Your wallet is on a different network than Varada. Switch to ${appChainOf(config.chainId).name} to donate.` }
                     : null;
 
   // Allowance and balance must be known before the form can pick approve or donate.

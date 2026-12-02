@@ -54,7 +54,7 @@ normal run, everything else unchanged:
   `agents/curations/<label>/prelaunch/` (`report.json`, `built.json`, `run.json` with
   `{ "prelaunch": true, "epoch": 0, "catalogVersion": 1, "catalogRoot", "errors" }`).
 - **No git commands at all** (no switch, commit or push): other runs share this checkout, and the
-  operator commits the files afterwards.
+  reports are not committed; the operator publishes them to Swarm.
 - The final report lists the files, the per-region counts and weights, the top 3 picks per region
   and every error or doubt, as in a normal run.
 

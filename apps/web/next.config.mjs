@@ -24,6 +24,11 @@ const nextConfig = {
   transpilePackages: ["@varada/sdk", "@varada/ui"],
   webpack(config) {
     config.resolve.extensionAlias = { ".js": [".ts", ".tsx", ".js"] };
+    // noir_js's WASM (acvm_js, noirc_abi; loaded by `new URL("*_bg.wasm", import.meta.url)`) is
+    // inlined as a data URL into its lazy chunk, which only the ballot worker loads: the site
+    // bundle holds no binary files outside assets/ (scripts/verify-export.mjs). bb.js already
+    // ships its WASM as a base64 module.
+    config.module.rules.push({ test: /[\\/]@noir-lang[\\/][^\\/]+[\\/]web[\\/][^\\/]+_bg\.wasm$/, type: "asset", parser: { dataUrlCondition: { maxSize: 16 * 1024 * 1024 } } });
     return config;
   },
 };

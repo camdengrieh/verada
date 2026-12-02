@@ -113,7 +113,7 @@ export function SendDonation({ token }: { token: Address }) {
   // again" re-reads the receipt. Also while the plan is re-read, so the label is never stale.
   const unconfirmed = Boolean(tx.hash && !tx.receipt);
   const busy = planning || tx.isPending || unconfirmed || week.isFetching;
-  const waiting = waitText(step, formatTime);
+  const waiting = waitText(step, formatTime, config.votingScheme);
   const blocked = blockedText(step, charity);
 
   async function sendNext() {

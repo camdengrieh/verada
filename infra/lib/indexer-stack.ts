@@ -13,7 +13,7 @@ import * as logs from "aws-cdk-lib/aws-logs";
 import * as secretsmanager from "aws-cdk-lib/aws-secretsmanager";
 import { NagSuppressions } from "cdk-nag";
 import { Construct } from "constructs";
-import { VaradaConfig } from "./config";
+import { INDEXER_CPU, VaradaConfig, indexerHeapMiB } from "./config";
 
 export interface IndexerStackProps extends cdk.StackProps {
   readonly config: VaradaConfig;
@@ -61,6 +61,15 @@ export class IndexerStack extends cdk.Stack {
     } else if (config.indexerChainMissing.length > 0) {
       cdk.Annotations.of(this).addWarning(
         `Missing indexer context ${config.indexerChainMissing.join(", ")}: tasks will exit at start-up until it is passed.`,
+      );
+    }
+    // Each catalogue snapshot peaks at ~2.1 GiB while it loads, and the snapshots of a comma list load
+    // at the same time: allow 2 GiB per snapshot on top of 2 GiB for Ponder (4096 for one, 6144 for two).
+    const snapshots = config.indexerCatalogSource ? config.indexerCatalogSource.split(",").length : 0;
+    const neededMiB = snapshots > 0 ? 2048 * (snapshots + 1) : 0;
+    if (config.indexerMemoryMiB < neededMiB) {
+      cdk.Annotations.of(this).addWarning(
+        `indexerMemoryMiB ${config.indexerMemoryMiB} is below ${neededMiB} for ${snapshots} catalogue snapshot(s): the task may be OOM-killed while the catalogue loads.`,
       );
     }
 
@@ -115,8 +124,8 @@ export class IndexerStack extends cdk.Stack {
     }
     this.service = new ecsPatterns.ApplicationLoadBalancedFargateService(this, "Service", {
       cluster: this.cluster,
-      cpu: 1024,
-      memoryLimitMiB: 2048,
+      cpu: INDEXER_CPU,
+      memoryLimitMiB: config.indexerMemoryMiB,
       // The pattern rejects 0; the real value (including 0 for a first deploy) is applied below.
       desiredCount: Math.max(1, config.indexerDesiredCount),
       runtimePlatform: {
@@ -162,6 +171,9 @@ export class IndexerStack extends cdk.Stack {
         logDriver: ecs.LogDrivers.awsLogs({ streamPrefix: "indexer", logGroup }),
         environment: {
           NODE_ENV: "production",
+          // Node sizes its default heap from the cgroup limit (about a quarter of it), which is too small
+          // for the in-memory cause catalogue (~1.5 GiB of heap while loading). Tie it to the task memory.
+          NODE_OPTIONS: `--max-old-space-size=${indexerHeapMiB(config.indexerMemoryMiB)}`,
           PORT: String(INDEXER_PORT),
           DATABASE_NAME: props.dbName,
           DATABASE_SCHEMA: indexerSchema(config.indexerImageTag, config.indexerChain),

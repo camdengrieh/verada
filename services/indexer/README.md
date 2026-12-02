@@ -1,7 +1,8 @@
 # @varada/indexer
 
-Ponder (^0.18) indexer for the Varada contracts on Ethereum mainnet, plus a read-only Hono API
-for the browser. Bigints are returned as decimal strings, lists are cursor-paginated and every
+Ponder (^0.18) indexer for the Varada contracts on one production chain per process (Ethereum
+mainnet, chain 1, with the Zama scheme; or Base, chain 8453, with the Noir scheme), plus a
+read-only Hono API for the browser. Bigints are returned as decimal strings, lists are cursor-paginated and every
 `/api/*` response carries `Cache-Control` and a weak `ETag`.
 
 ```sh
@@ -17,7 +18,12 @@ Ponder needs Node >= 22.12 (`codegen`, `dev`, `start`); the tests and typecheck 
 
 | Variable | Meaning |
 | --- | --- |
-| `PONDER_RPC_URL_1` | Mainnet RPC URL, or a comma-separated list Ponder load-balances across |
+| `CHAIN_ID` | `1` (default, Ethereum) or `8453` (Base). Nothing else is accepted |
+| `PONDER_RPC_URL_<id>` | RPC URL of that chain (`PONDER_RPC_URL_1`, `PONDER_RPC_URL_8453`), or a comma-separated list Ponder load-balances across. Fallbacks: `ETH_RPC_URL` on 1, `BASE_RPC_URL` on 8453 |
+| `ETH_GET_LOGS_BLOCK_RANGE` | Optional. Fixed `eth_getLogs` block range; unset, Ponder finds the provider's limit from its error messages |
+| `POLLING_INTERVAL_MS` | Optional. Realtime polling interval (Ponder default 1000) |
+| `ENDAOMENT_ORG_DONATIONS` | Optional, default `on`. `off` leaves out the address-less `EntityDonationReceived` source (see [Base RPCs](#base-rpcs)) |
+| `VOTING_SCHEME_KIND` | Optional, `zama` or `noir`. Default: the deployment record's kind for its scheme address, else Zama on 1 and Noir on 8453 |
 | `FACTORY_ADDRESS` | `VaradaFactory` |
 | `FEE_VAULT_ADDRESS` | `FeeVault` |
 | `FEE_CONSOLIDATOR_ADDRESS` | `FeeConsolidator` |
@@ -28,7 +34,7 @@ Ponder needs Node >= 22.12 (`codegen`, `dev`, `start`); the tests and typecheck 
 | `TOKEN_REGISTRY_ADDRESS` | `TokenProfileRegistry` (ENS labels, controller, editor, records, cause focus) |
 | `CAUSE_CATALOG_ADDRESS` | `CauseCatalog` (published catalogue versions) |
 | `CURATOR_REGISTRY_ADDRESS` | `CuratorRegistry` (curator agents, weekly curations; their `AgentVault`s are found through `AgentRegistered`) |
-| `VOTING_SCHEME_ADDRESS` | `ZamaVotingScheme`, shared by both governors |
+| `VOTING_SCHEME_ADDRESS` | The private-ballot scheme shared by both governors: `ZamaVotingScheme` on Ethereum, `NoirVotingScheme` on Base |
 | `TAKEOVER_GOVERNOR_ADDRESS` | `TakeoverGovernor` |
 | `ROTATION_GOVERNOR_ADDRESS` | `RotationGovernor` of live-donation tokens. Optional: unset indexes nothing for it. `VaradaLiveHook` and `LiveDonationVault` need no variable; they are found through the factory's `LiveModeConfigured` |
 | `START_BLOCK` | Deployment block; every contract is indexed from it |
@@ -41,11 +47,44 @@ Ponder needs Node >= 22.12 (`codegen`, `dev`, `start`); the tests and typecheck 
 | `X402_OPTIMISM_PAY_TO`, `X402_OPTIMISM_FACILITATOR_URL`, `X402_OPTIMISM_FACILITATOR_TOKEN`, `X402_OPTIMISM_NETWORK`, `X402_OPTIMISM_USDC` | OP Mainnet (default `eip155:10`): a third-party facilitator, default Dexter (`https://x402.dexter.cash`, keyless, gas-sponsored), optional bearer token. Quoted in native USDC `0x0b2C…Ff85` (EIP-712 `USD Coin` / `2`) as an explicit asset, since `@x402/evm` has no default for it; stock x402 clients must allow that asset (`spendControls.allowedAssets`) |
 | `X402_PRICE_RANKINGS`, `X402_PRICE_HISTORY`, `X402_PRICE_CATALOG`, `X402_PRICE_NEWSLETTERS` | Route prices in USD (defaults 0.01, 0.10, 0.50, 0.02) |
 | `X402_BASE_MIN_PRICE`, `X402_ARC_MIN_PRICE`, `X402_OPTIMISM_MIN_PRICE` | Optional per-network price floor in USD, e.g. a facilitator's per-settlement fee |
+| `PRICE_FEED_DISABLED`, `ETH_PRICE_REFRESH_SECONDS` | ETH/USD for the API process (default on, refreshed every 90 s): CoinGecko `simple/price`, Coinbase spot as fallback, both free and keyless. Fetched in the background with a 5 s timeout, never by indexing handlers and never while a request waits; the last good value is served for up to 1 h, then `ethUsd` is null. It ranks mixed USDC/ETH amounts and is reported on `/api/stats`. `PRICE_FEED_DISABLED=true` makes no outbound calls (rankings then use the fixed $2,500 reference) |
 
 The browser-facing options (`CORS_ALLOWED_ORIGINS`, rate limits, SSE limits, Endaoment proxy)
 are documented in `.env.example`. The remaining optional variables (`SWARM_GATEWAY_URL` for agent
 reports, `ENS_PARENT_NAME`, the `X402_*` paid routes) are listed with their defaults in
 [`docs/ENV.md`](../../docs/ENV.md#indexer).
+
+**Where the contracts come from.** With no `*_ADDRESS` variable set, the addresses, the rotation
+governor and `START_BLOCK` (overridable) are the chain's deployment record bundled in `@varada/sdk`
+(`contracts/deployments/<id>.json` + `<id>-live.json`), so `CHAIN_ID=8453` and an RPC are enough
+for Base. Once any `*_ADDRESS` is set, all of them and `START_BLOCK` are required, as before; never a
+mix. `pnpm --filter @varada/indexer deployment-env --chain 8453` prints the full set (including
+`CHAIN_ID` and `VOTING_SCHEME_KIND`) from the records.
+
+**ENS and prices on Base.** ENS lives on Ethereum: on Base, set `ENS_RPC_URL` to an Ethereum RPC
+for donor names (unset, donors stay unnamed). ETH/USD on Base reads the 10-minute TWAP of the
+WETH/USDC 0.05% v3 pool (`ETH_USD_POOL`, default `0xd0b5…F224`, `none` turns it off) before
+CoinGecko and Coinbase; Ethereum keeps the public APIs only.
+
+### Base RPCs
+
+Probed 2026-11-23 from block 57,393,212: `mainnet.base.org` answers `eth_getLogs` with
+`request limit reached` (unusable for backfill); `base-rpc.publicnode.com` serves up to 50,000
+blocks per call but refuses calls without an `address` (so `ENDAOMENT_ORG_DONATIONS=off` there);
+Tenderly's public gateway caps at 1,000 blocks, dRPC's free tier at 100, Blast and 1RPC at 10-50,
+and Ankr and BlockPI need a key. Ponder reads these limits from the errors, so no setting is needed
+beyond the switch.
+
+The endpoint must also serve **archive blocks**: Base now makes a block about every 0.2 s, while
+viem's Base chain says 2 s, so Ponder 0.18's startup search for a finalized block misses its first
+guess and bisects from block 0 (its first probe is around block 30.5M). publicnode answers that
+with `Archive requests require a personal token`, so publicnode alone never starts;
+`mainnet.base.org` serves those blocks (but not `eth_getLogs`), and the pair
+`https://base-rpc.publicnode.com,https://mainnet.base.org` backfills: Ponder retries each failed
+request on the other endpoint. **Production** should use a paid Base endpoint that allows address-less
+`eth_getLogs` (Alchemy, QuickNode, a dRPC or Ankr key) as the first `PONDER_RPC_URL_8453` entry,
+with publicnode as a second entry for load-balancing, and keep `ENDAOMENT_ORG_DONATIONS` on. With
+only free endpoints, run `ENDAOMENT_ORG_DONATIONS=off`.
 
 Only the configured voting scheme is indexed. If a governor switches to a new scheme, add that
 contract to `ponder.config.ts`; polls on an unindexed scheme show as `poll: null`.
@@ -71,8 +110,9 @@ contract to `ponder.config.ts`; polls on an unindexed scheme show as `poll: null
 | `ballot_size_cap` | `id` | `BallotSizeCapSet`: the epoch governor's protocol ballot size cap (2..32; emitted at deployment). Absent: 32 |
 | `token_ballot_size` | `token` | `BallotSizeSet`: the controller's own ballot size (`choice`, 0 follows the cap) from epoch `effectiveFrom` |
 | `shortlist` | `token` | The controller's pinned causes. `ShortlistScheduled`: latest list `causeIds` from epoch `effectiveFrom`, and `previousCauseIds` before it. `ShortlistSet` is only used until the first scheduled event (`scheduled` false) |
-| `poll` | `governor, token, scope` | Scheme `PollOpened`, `BallotCast` (`ballotCount`), `TallyRequested` (`closed`), `TallySubmitted` (`isFinal`, `counts`). `scope` is the epoch for the epoch governor and the proposal id for the takeover governor |
-| `ballot` | `ballotRef` | `BallotCast`: voter and weight (public on-chain), never the choice |
+| `poll` | `governor, token, scope` | Scheme `PollOpened`, `BallotCast` (`ballotCount`), `TallyRequested` (`closed`), `TallySubmitted` (`isFinal`, `counts`), `OutcomeRequested` (`closed`, `outcomeOnly`, `minWeight`), `OutcomeSubmitted` (`isFinal`, `winner`), Noir `TallyBatchSubmitted` (`processed`). `scope` is the epoch for the epoch governor and the proposal id for the takeover governor |
+| `ballot` | `ballotRef` | `BallotCast`: voter and weight (public on-chain), never the choice. Noir: `ballotIndex`, `ex`, `ey`, `c` from the `BallotCiphertext` log right after it |
+| `ballot_log` | `<txHash>:<logIndex>` | Noir `BallotCast` position, to join its `BallotCiphertext` |
 | `takeover_proposal` | `proposalId` | `TakeoverProposed` and the lifecycle events; `lookbackSnapshot` and `circulatingWeight` from `getProposal`; `generation` = the token's executions when created |
 | `takeover_token` | `token` | `TakeoverSuperseded` (emitted on every execution): `executions`, `lastExecutedProposalId` |
 | `takeover_vote` | `voteRef` | `TakeoverVoteCast` |
@@ -143,14 +183,18 @@ per proposer). Executing one makes every other pending proposal of the token cre
 proposal; the indexer stores the same counter (`generation`, `takeover_token.executions`), which
 also covers a proposal with a higher id that was created before the execution.
 
-**Trades and holders.** Every Varada token is indexed as a child of `TokenCreated` twice:
-`VaradaToken` takes every `Transfer` and keeps `holder` balances, `holder_stat` (nonzero holders,
-supply, transfer count) and `holder_day`; `VaradaTokenPool` takes only transfers into or out of the
-Uniswap v4 PoolManager, reads that transaction's receipt and records each PoolManager `Swap` on the
-token's pool as a `trade` (keyed by the Swap log, so the several transfers of one swap record it
-once), with `trade_hour` and `trade_stat` totals. Swap amounts are the swapper's deltas (positive is
-paid out to the swapper, checked against mainnet transfers), so a positive token delta is a buy. The
-quote asset comes from `VaradaFactory.quoteAssetOf` on the first trade (`token_market`). Limits:
+**Trades and holders.** Every Varada token is indexed as a child of `TokenCreated`: `VaradaToken`
+takes every `Transfer` and keeps `holder` balances, `holder_stat` (nonzero holders, supply, transfer
+count) and `holder_day`. A transfer into or out of the Uniswap v4 PoolManager also reads that
+transaction's receipt and records each PoolManager `Swap` on the token's pool as a `trade` (keyed by
+the Swap log, so the several transfers of one swap record it once), with `trade_hour` and
+`trade_stat` totals. (An earlier separate source filtered `from: PoolManager` and `to: PoolManager`;
+Ponder keeps one filter per event, so only sells were seen.) Swap amounts are the swapper's deltas
+(positive is paid out to the swapper, checked against mainnet transfers), so a positive token delta
+is a buy. The quote asset comes from `VaradaFactory.quoteAssetOf` at launch (`token_market`), with
+the pool's starting price from the launch receipt's PoolManager `Initialize`
+(`launch_sqrt_price_x96`), which prices a token nobody has traded yet; otherwise it is resolved on
+the first trade. Limits:
 amounts are before any hook fee taken as a delta; `trader` is the transaction sender, so a smart
 account shows its bundler; a route that passes through the token inside one PoolManager unlock
 without moving it in or out is not seen. Only Varada tokens are indexed, so the cost grows with
@@ -171,20 +215,22 @@ No route accepts or filters by a wallet address of the viewer (see `docs/PRIVACY
 | `/api/activity?kind&token&cursor&limit` | `{ items: ActivityItem[], nextCursor }`; kind `live_donation` is a live-vault `Donated` (data: `causeId`, `org`, `amount`, `orgDeployed`, `inSwap`; no donor) |
 | `/api/activity/stream?token` | Server-Sent Events, `Last-Event-ID` resume |
 | `/api/causes`, `/api/causes/search?q` | Causes and the Endaoment search proxy |
-| `/api/causes/leaderboard?cursor&limit` | Money given per cause, largest first: `totals` (`causes`, `donations`, `donated`), `items` (`rank`, `causeId`, `donated`, `donations`, `tokens`, and `org` with name, EIN, country, categories and regions once the catalogue is loaded; weekly `donation` and live `live_donation` gifts summed, USDC base units), `byCategory` (donated per category slug through the catalogue; an org in several categories counts in each; empty without the catalogue) and an offset `nextCursor`. 503 `cause_totals_unavailable` without the repo |
+| `/api/causes/leaderboard?cursor&limit` | Money given per cause, largest first: `totals` (`causes`, `donations`, `donated`), `items` (`rank`, `causeId`, `donated`, `donations`, `tokens`, and `org` with name, EIN, country, categories and regions once the catalogue is loaded; weekly `donation` and live `live_donation` gifts summed, USDC base units), `byCategory` (donated per category slug through the catalogue; an org in several categories counts in each; empty without the catalogue) and an offset `nextCursor`. ETH gifts are ranked at the live ETH price (else the fixed reference), reported as `ethUsdReference`. 503 `cause_totals_unavailable` without the repo |
 | `/api/epochs/:token?cursor&limit` | `{ items: Epoch[], nextCursor }` |
 | `/api/epoch-schedule` | `{ now, segments: [{ startEpoch, startTime, length, votingWindow, holdWindow }], currentEpoch, tallyGrace, launchSnapshotDelay, curationGrace, settleGrace, gracesSetAt }` (seconds; strings for big values) |
 | `/api/epochs/:token/:epoch` | `Epoch & { start, end, votingOpensAt, length, votingWindow, holdWindow, snapshot, options, optionOrgIds, poll, donations, causePool }` |
 | `/api/takeovers/:token` | `{ items: Proposal[] }`, newest first (at most 100) |
 | `/api/takeovers/:token/:id` | `Proposal`; 404 if the id belongs to another token |
-| `/api/polls/:governor/:token/:scope` | Raw `poll` row |
+| `/api/polls/:governor/:token/:scope` | Raw `poll` row (`outcomeOnly`, `minWeight`, `winner` for outcome polls; Noir tally cursor `processed`) |
+| `/api/polls/:governor/:token/:scope/ballots?offset=&limit=` | A poll's ballots in chain order (`limit` default 500, max 1000), `next` offset or null. On Noir each has its chain `index` and ciphertext `ex`, `ey`, `c`: what the keeper proves the tally over, without a log scan |
+| `/api/chain` | The indexed chain: `chainId`, `name` (the `/status` key), `explorer`, `votingScheme`, `settlementAsset`, `startBlock`, `contracts` |
 | `/api/live/:token` | Live-donation token: `rotation` (current index, period, `startedAt`, `nextRotationAt`, `pendingPeriodChange`), `designatedCause`, `nextCause`, `causes` (credited, donated, pending, held per cause), `totals`, `recentDonations`; computed at the server time. 404 for a token that is not live |
 | `/api/tokens/:address/trades?side&cursor&limit` | `{ quote, quoteDecimals, items: Trade[], nextCursor }`, newest first. Each trade: `side` (`buy`/`sell`), `trader` (transaction sender), `sender` (contract that called `swap`), raw `tokenAmount`/`quoteAmount`, `price` (quote per whole token after the swap, float), `feePips`, `timestamp`, `txHash` |
 | `/api/tokens/:address/holders?limit&exclude=contracts` | `{ holders, supply, items: [{ rank, account, balance, share, label, firstSeenAt }] }`, largest first; `share` is percent of supply; `label` is `pool`, `creator`, `burn` or `vault` for known accounts. `exclude=contracts` leaves out the pool, burn address and platform vaults |
 | `/api/tokens/:address/holders/summary` | `holders`, `newHolders24h`, `supply`, `transfers`, `poolShare`, `creatorShare`, `contractShare`, `top10Share` (excluding contracts), `buckets` (holders and share per band: ≥1%, 0.1–1%, 0.01–0.1%, under 0.01%), `history` (holders per UTC day, last 30 days). 404 before the first transfer |
 | `/api/tokens/:address/market?hours` | Last `hours` (1–168, default 24) of `hourly` rows (buys, sells, buy/sell volume in quote and token, open/high/low/close tick, `closePrice`), their `window` totals with `buyShare` (percent of trades that were buys), `lifetime` totals, latest `price` and `lastTradeAt` |
-| `/api/discover?sort&mode&periods&quotes&categories&regions&q&tokens&cursor&limit` | `{ items: DiscoverItem[], nextCursor, total }`: every non-suppressed token with its market summary in one request (a few bulk table reads, memoised for 5 s, never one query per token). `sort`: `trending` (default; most trades in the last 24 h, then buys, then newest), `new`, `raised` (cause USDC), `holders`, `change` (24 h price move). Filters: `mode` (`weekly` or `live`), `periods` (live rotation periods 0 to 4: 1h, 12h, 1d, 3d, 1w), `quotes` (pool quote asset addresses), `categories` / `regions` (a token matches when its cause focus overlaps; no focus indexed counts as any), `q` (name, symbol or label), `tokens` (up to 50 addresses, a bulk read). The cursor is an offset. Each item: token identity (`address`, `name`, `symbol`, `label`, `logoRef`, `creator`, `feeBps`, `createdAt`), `focus`, `raised` and `platformFees` (USDC, 6 decimals), `mode` (`{ kind: "weekly" }` or `{ kind: "live", period, periodSeconds }`) and `market`: `quote`, `quoteDecimals`, `price` (quote per whole token at the last trade), `change24h` (percent from the first trade price in the window), `volume24hQuote`, `trades24h`, `buys24h`, `sells24h`, `tradesTotal`, `lastTradeAt`, `quoteInPool` (quote buyers paid in minus sellers took out: launch liquidity is tokens only, so this is the pool's quote side before hook fees), `holders`, `supply`. The quote asset is recorded at launch (`token_market`), so pair filters work before a first trade |
-| `/api/stats` | USDC totals (6 decimals): `platformFees`, `causeFees` (weekly pools), `donatedUsdc` and `donations` (weekly payouts), `liveCauseShare`, `liveDonatedUsdc` and `liveDonations` (live-donation tokens), plus counts of `tokens`, `votes`, `epochsFinalized`, `causes`. Raised for causes is `causeFees + liveCauseShare` |
+| `/api/discover?sort&mode&periods&quotes&categories&regions&q&tokens&cursor&limit` | `{ items: DiscoverItem[], nextCursor, total }`: every non-suppressed token with its market summary in one request (a few bulk table reads, memoised for 5 s, never one query per token). `sort`: `trending` (default; most trades in the last 24 h, then buys, then newest), `new`, `raised` (in USD: USDC tokens' 6-decimal `raised` against ETH tokens' wei at the live ETH price, or the fixed $2,500 reference while no price is known), `holders`, `change` (24 h price move). Filters: `mode` (`weekly` or `live`), `periods` (live rotation periods 0 to 4: 1h, 12h, 1d, 3d, 1w), `quotes` (pool quote asset addresses), `categories` / `regions` (a token matches when its cause focus overlaps; no focus indexed counts as any), `q` (name, symbol or label), `tokens` (up to 50 addresses, a bulk read). The cursor is an offset; the answer also carries `ethUsd` (the live price `raised` was ranked at, null when the fixed reference was used). Each item: token identity (`address`, `name`, `symbol`, `label`, `logoRef`, `creator`, `feeBps`, `createdAt`), `focus`, `donationAsset` (`usdc` or `eth`), `raised` and `platformFees` (in the donation asset: USDC 6 decimals or wei), `mode` (`{ kind: "weekly" }` or `{ kind: "live", period, periodSeconds }`) and `market`: `quote`, `quoteDecimals`, `price` (quote per whole token at the last trade), `change24h` (percent from the first trade price in the window), `volume24hQuote`, `trades24h`, `buys24h`, `sells24h`, `tradesTotal`, `lastTradeAt`, `quoteInPool` (quote buyers paid in minus sellers took out: launch liquidity is tokens only, so this is the pool's quote side before hook fees), `holders`, `supply`. The quote asset is recorded at launch (`token_market`), so pair filters work before a first trade |
+| `/api/stats` | USDC totals (6 decimals): `platformFees`, `causeFees` (weekly pools), `donatedUsdc` and `donations` (weekly payouts), `liveCauseShare`, `liveDonatedUsdc` and `liveDonations` (live-donation tokens), plus counts of `tokens`, `votes`, `epochsFinalized`, `causes`. The top-level sums cover USDC-donation tokens only; `eth` holds the same sums for ETH-donation tokens in wei. `ethUsd` is USD per ETH from the server's price feed (null when the feed is off or no source answered within the last hour) and `ethUsdAt` when it was fetched (Unix seconds, null with it). Raised for causes is `causeFees + liveCauseShare` in USDC plus `eth.causeFees + eth.liveCauseShare` at the ETH price (the web uses its own pool price first, `ethUsd` as the fallback) |
 | `/api/active-tokens?sinceEpoch=&sinceTime=` | Tokens with fees credited to a pool of epoch `sinceEpoch` or later, ballots or a curation-skip request in one of those epochs, a pin change or a launch at or after `sinceTime` (seconds), with the reasons as booleans (`fees`, `voters`, `curation`, `pins`, `launched`). Fees count once collected (`FeesAttributed`); the keeper checks uncollected LP fees on chain and reads `/status` to tell whether this listing is caught up. The keeper opens current epochs only for these. |
 | `/api/catalog` | Loaded catalogue: `root`, taxonomy version, org and entry counts, per-category and per-region org counts, `bucketSizes`, and `names`: `{ count, root, shardBits }` for the `<label>.org.<parent>` names the build registers (the names tree's size and `VaradaOrgResolver.root()`), null on a build without names |
 | `/api/catalog/search?q&categories&regions&offset&limit` | `{ items: CatalogOrg[], total }` (comma-separated slugs; none means any). `q` matches the name, the ENS label (a full `<label>.org.…` name too) and the EIN (hyphen optional). Orgs that match the whole query exactly (name, label or EIN) come first, then the rest by catalogue rank, highest first. About 50 ms per query over 240k orgs |
@@ -199,8 +245,21 @@ No route accepts or filters by a wallet address of the viewer (see `docs/PRIVACY
 
 The `/api/catalog/*` routes answer 503 `catalog_unavailable` until the snapshot at
 `CATALOG_SOURCE` (a directory, or a Swarm gateway URL such as `https://<gateway>/bzz/<swarmRef>`)
-has loaded. The catalogue is held in memory (a full catalogue takes a few hundred MB); clients
+has loaded. The catalogue is held in memory (the full ~240k-org catalogue settles at about 1.2 GB
+RSS and peaks at about 2.1 GB while it loads); clients
 should compare `root` with `CauseCatalog.rootOf` for the version they use.
+
+A failed load is retried on its own, so the routes recover without a restart once the source is
+reachable (for example a Swarm upload that is still syncing and answers 500 for some chunks).
+Each snapshot in `CATALOG_SOURCE` retries independently, indefinitely, 15 s after the first
+failure and then doubling to a 10 minute cap (15 s, 30 s, 1 min, 2 min, 4 min, 8 min, 10 min, ...).
+A load that returns a catalogue whose `root` is not a 32-byte hex counts as failed, and so does one
+still running after 15 minutes (its requests are aborted, so a gateway that stalls on an unsynced
+chunk cannot leave the routes at 503 with no retry pending). A snapshot that
+loaded is never fetched again; to serve a new one, change `CATALOG_SOURCE` and restart. The log
+line names only the error class and the retry, never the URL or a response body
+(`catalogue load failed: TypeError; retry 3 in 60s`). Each attempt of a full catalogue needs the
+peak above on top of the rest of the process, so size the task for that.
 
 `CATALOG_SOURCE` may be a comma-separated list. The first snapshot is the one every route serves;
 the others are served only by `/api/catalog/entries?root=`. Ballots use the version in effect at

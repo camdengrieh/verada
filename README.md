@@ -1,9 +1,10 @@
 # Varada
 
-A memecoin launchpad on Ethereum Mainnet. Trading fees fund nonprofits: each week, holders vote
-(with hidden ballots) on which cause (sourced from Endaoment) receives the accumulated funds. The
-platform keeps a small, fixed share of fees. Every token gets an ENS subname (`<label>.varada.eth`)
-with an editable profile and a page on the Swarm-hosted app. A token can instead launch in live
+A memecoin launchpad on Ethereum and Base. Trading fees fund nonprofits: each epoch (a week by
+default, configurable), holders vote (with hidden ballots) on which cause (sourced from Endaoment)
+receives the accumulated funds. The platform keeps a small, fixed share of fees. Every token gets an
+ENS subname (`<label>.varada.eth`) with an editable profile and a page on the Swarm-hosted app, and
+every Endaoment nonprofit in the catalogue gets a name under `org.varada.eth`. A token can instead launch in live
 mode, where every swap's fee is converted to USDC and donated in the same swap to the current
 cause, and holders rotate that cause by private vote every hour, 12 hours, day, three days or week.
 
@@ -22,16 +23,20 @@ Details, ports, readiness and cleanup: [`docs/OVERVIEW.md`](docs/OVERVIEW.md#one
 
 | Path | What it is |
 | --- | --- |
-| `contracts/` | Foundry: Uniswap v4 hook-based launch, fee vault, causes, weekly governance, live-donation hook, vault and rotation governor, ENS profile registry and wildcard resolver, Zama FHE voting scheme, community takeover |
+| `contracts/` | Foundry: Uniswap v4 hook-based launch, fee vault and consolidator, causes, epoch governance, live-donation hook, vault and rotation governor, ENS profile registry and wildcard resolver, voting schemes (Zama FHE on Ethereum, Noir on Base), community takeover |
+| `circuits/` | Noir circuits for the Base voting scheme: ballot encryption and the batched tally proof ([design](docs/design/noir-voting-scheme.md)) |
 | `apps/web/` | Static-export Next.js app, served from Swarm behind ENS ([README](apps/web/README.md)) |
 | `packages/ui/` | `@varada/ui`, the component library; gallery at `/design` ([README](packages/ui/README.md)) |
 | `packages/sdk/` | `@varada/sdk`: ABIs, addresses, fee and ballot math, ENS and Swarm helpers, the swap engine |
 | `packages/publish/` | Validate, upload and point ENS at a release of the static export |
 | `packages/cause-catalog/`, `packages/curator/`, `packages/endaoment-client/`, `packages/arkiv-registry/` | Catalogue builder, curator agent CLI, Endaoment client, Arkiv mirror schemas |
 | `services/indexer/` | Ponder indexer and the read-only `/api/*` layer (market, trades, holders, discover, causes, governance) |
-| `services/publisher/` | Logo and metadata uploads, Arkiv mirror, tally keeper, x402 facilitator |
+| `services/publisher/` | Logo and metadata uploads, Arkiv mirror, tally keeper (Zama and Noir), Zama relayer proxy, x402 facilitator |
+| `services/org-gateway/` | CCIP-Read gateway behind `<org>.org.varada.eth` ([docs](docs/ORG_NAMES.md)) |
 | `agents/` | Operations for the 20 curator agents |
-| `infra/` | AWS CDK (indexer, Bee node and gateway, publisher) |
+| `infra/` | AWS CDK (indexer, Bee node and gateway, publisher and keeper), with a per-chain rollout for Base |
+| `tools/dev/` | `pnpm dev:up` and `dev:down`: the local fork, indexer and app |
+| `media/` | Brand artwork |
 
 Where to read next:
 
@@ -45,6 +50,21 @@ Where to read next:
 Security reviews, their coverage, every finding and its status: [`docs/SECURITY.md`](docs/SECURITY.md).
 Deploying to Ethereum mainnet (rehearsal, broadcast, owner setup): [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
 The contracts have not had an independent human audit.
+
+## Chains and voting
+
+Varada runs on two chains with the same contracts and one site build per chain. They differ in how
+ballots are kept private:
+
+| Chain | Voting scheme | How a ballot stays hidden |
+| --- | --- | --- |
+| Ethereum (1) | `ZamaVotingScheme` | Zama FHE: the choice is encrypted in the browser and only per-option totals are decrypted. The Zama integration is not complete until access is granted on Zama's side. |
+| Base (8453) | `NoirVotingScheme` | The browser encrypts the choice to the poll's decryptor key (noir_js); an onchain UltraHonk proof checks the tally. One keeper holds the decryption key (2-of-3 Shamir backup), so the keeper can read ballots. |
+
+Zama does not run on Base, so a release is pinned to the scheme of its chain. The Noir scheme is
+designed in [`docs/design/noir-voting-scheme.md`](docs/design/noir-voting-scheme.md) and its key is
+managed per [`docs/NOIR_KEY_CEREMONY.md`](docs/NOIR_KEY_CEREMONY.md). Deployment records:
+[`contracts/deployments`](contracts/deployments). Neither scheme has had an independent audit.
 
 ## Uniswap v4 hooks
 
@@ -118,6 +138,24 @@ Nothing that builds or ships the app needs LFS: the optimised images in `apps/we
 normal git files. You only need the LFS originals to add or regenerate art (see
 [`apps/web/README.md`](apps/web/README.md#art-and-assets)).
 
+Run the web app against a mock indexer (no RPC key needed), in two terminals:
+
+```sh
+pnpm --filter @varada/indexer serve:fixtures 42069
+pnpm --filter @varada/web dev      # http://localhost:3000
+```
+
+Checks (the ones CI runs):
+
+```sh
+pnpm typecheck && pnpm test
+pnpm --filter @varada/web build && pnpm --filter @varada/web verify:export
+pnpm build:contracts && pnpm test:contracts
+```
+
+The real indexer, the publisher, the static export on a Swarm-style server and a mainnet fork are
+covered in [`docs/OVERVIEW.md`](docs/OVERVIEW.md#running-everything-locally).
+
 ## CROPS
 
 How the app stands against the Ethereum Foundation's CROPS properties. Details, measurements and
@@ -137,35 +175,17 @@ every known gap are in [`docs/PRIVACY.md`](docs/PRIVACY.md).
 - **P**rivacy. Chain reads go through anon-rpc (the Nym mixnet by default; Hisoka's Nox or Tor by
   configuration), isolated per account, so the RPC provider sees neither the user's IP nor which
   accounts belong together, and account reads never fall back to a direct connection. Ballot
-  choices are encrypted (Zama FHE) and only per-option totals are decrypted. Varada's servers never
+  choices are encrypted (Zama FHE on Ethereum, a keeper-held decryptor key on Base). Varada's servers never
   receive a wallet address and keep no access logs; the client has no analytics and no third-party
-  requests. What still learns something: the user's own wallet RPC (transactions), the Zama relayer
-  (the voter's IP and address, never the choice), the Swarm gateway serving the page, and the
+  requests. What still learns something: the user's own wallet RPC (transactions), the Zama relayer on
+  Ethereum (the voter's IP and address, never the choice), the Base keeper (which can read ballots), the Swarm gateway serving the page, and the
   bootstrap RPC that sees an anon-rpc worker starting.
 - **S**ecurity. Keys stay in the user's wallet. The anon worker is pinned by hash in an on-chain
   specifier and runs in a null-origin sandbox with no access to the page, storage or keys. Trust
-  assumptions: Zama's threshold KMS for ballot decryption, the specifier owner for the worker code,
+  assumptions: Zama's threshold KMS for ballot decryption on Ethereum, the keeper's Noir decryptor key on Base, the specifier owner for the worker code,
   and the RPC the worker reads for its answers. Known gaps: no Content Security Policy yet (static
   export) and no second-RPC cross-check of critical reads.
 
 ## License
 
 MIT. See [`LICENSE`](LICENSE).
-
-Run the web app against a mock indexer (no RPC key needed), in two terminals:
-
-```sh
-pnpm --filter @varada/indexer serve:fixtures 42069
-pnpm --filter @varada/web dev      # http://localhost:3000
-```
-
-Checks (the ones CI runs):
-
-```sh
-pnpm typecheck && pnpm test
-pnpm --filter @varada/web build && pnpm --filter @varada/web verify:export
-pnpm build:contracts && pnpm test:contracts
-```
-
-The real indexer, the publisher, the static export on a Swarm-style server and a mainnet fork are
-covered in [`docs/OVERVIEW.md`](docs/OVERVIEW.md#running-everything-locally).

@@ -29,6 +29,7 @@ import {
 import { PublisherClient } from "@/lib/publisher";
 import { findQuote } from "@/lib/quote-assets";
 import { useQuoteAssets } from "@/lib/use-quote-assets";
+import { useUsdQuotes } from "@/hooks/use-usd-quotes";
 import { useAppConfig, useDeps, usePrivateRpc } from "@/components/providers";
 import { createAccountClient } from "@/lib/account-reads";
 import { errorText, useTx } from "@/components/use-tx";
@@ -90,6 +91,13 @@ export function LaunchWizard() {
   });
   const summaryQuery = useQuery({ queryKey: ["catalog-summary"], queryFn: () => deps.indexer.catalog(), retry: false, staleTime: 300_000 });
   const quotes = useQuoteAssets();
+  const quote = findQuote(quotes.assets, local.input.quoteAsset);
+  // USD per unit of the pair, for the USD market cap: the app's one price source (the registry's
+  // fee route read from the chain, then the deepest pools the swap engine finds; USDC is $1), with
+  // the route price on the registry asset itself as the last resort. No price: the cap is set in quote units.
+  const usdQuotes = useUsdQuotes([local.input.quoteAsset]);
+  const quotePriceUsd = usdQuotes.quoteFor(local.input.quoteAsset)?.priceUsd ?? quote?.price ?? null;
+  const quotePriceLoading = quotePriceUsd === null && usdQuotes.loading;
 
   const live = local.input.mode === "live";
   const liveQuery = useQuery({
@@ -137,8 +145,10 @@ export function LaunchWizard() {
       allowedQuotes: quotes.isLoading || quotes.error ? undefined : quotes.assets.map((a) => a.address),
       liveReady: liveQuery.data,
       causeActive: causesQuery.data && local.input.initialCause ? causesQuery.data.some((c) => c.causeId === local.input.initialCause!.toLowerCase()) : undefined,
+      quotePriceUsd,
+      quotePriceLoading,
     }),
-    [local, account, config.ensParentName, debouncedLabel, label, labelQuery.data, poolQuery.isLoading, poolQuery.data, quotes.isLoading, quotes.error, quotes.assets, liveQuery.data, causesQuery.data],
+    [local, account, config.ensParentName, debouncedLabel, label, labelQuery.data, poolQuery.isLoading, poolQuery.data, quotes.isLoading, quotes.error, quotes.assets, liveQuery.data, causesQuery.data, quotePriceUsd, quotePriceLoading],
   );
 
   // ---- step plumbing
@@ -167,8 +177,7 @@ export function LaunchWizard() {
 
   // ---- launch
 
-  const quote = findQuote(quotes.assets, local.input.quoteAsset);
-  const parsed = useMemo(() => parseLaunchInput(toLaunchInput(ws)), [ws]);
+  const parsed =useMemo(() => parseLaunchInput(toLaunchInput(ws)), [ws]);
   const factory = config.factoryAddress;
   const call = useMemo(() => {
     if (!factory || !parsed.ok) return null;

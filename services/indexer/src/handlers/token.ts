@@ -1,7 +1,9 @@
 import type { Context, Event } from "ponder:registry";
 import { token, tokenFocus, tokenMarket, tokenProfile } from "ponder:schema";
 import { DONATION_ASSET_ENUM, donationAssetOrDefault, donationAssetReadAbi, parseDonationAsset } from "@varada/sdk";
+import { decodeEventLog, type Hex } from "viem";
 import { VaradaFactoryAbi, VaradaTokenAbi } from "../abis";
+import { INITIALIZE_TOPIC, POOL_MANAGER, PoolManagerInitializeAbi } from "../pool-manager";
 
 /** Reads `name()` or `symbol()` at the launch block; empty on any failure. */
 async function readString(
@@ -35,6 +37,22 @@ async function readDonationAsset(context: Context<"Factory:TokenCreated">, a: { 
   } catch {
     return 0;
   }
+}
+
+/** The pool's starting sqrt price from the PoolManager `Initialize` in the launch receipt; null when absent or unreadable. */
+async function readLaunchPrice(context: Context<"Factory:TokenCreated">, txHash: Hex, pool: Hex): Promise<bigint | null> {
+  try {
+    const receipt = await context.client.getTransactionReceipt({ hash: txHash });
+    for (const log of receipt.logs) {
+      if (log.address.toLowerCase() !== POOL_MANAGER.toLowerCase() || log.topics[0] !== INITIALIZE_TOPIC) continue;
+      if (log.topics[1]?.toLowerCase() !== pool.toLowerCase()) continue;
+      const { args } = decodeEventLog({ abi: PoolManagerInitializeAbi, data: log.data, topics: log.topics as [Hex, ...Hex[]] });
+      return args.sqrtPriceX96;
+    }
+  } catch {
+    // no launch price; the first trade prices the token
+  }
+  return null;
 }
 
 export async function onTokenCreated({
@@ -91,9 +109,10 @@ export async function onTokenCreated({
       args: [a.token],
     })) as `0x${string}`;
     if (quote.toLowerCase() !== "0x0000000000000000000000000000000000000000") {
+      const launchSqrtPriceX96 = await readLaunchPrice(context, event.transaction.hash, a.pool);
       await context.db
         .insert(tokenMarket)
-        .values({ token: a.token, pool: a.pool, quote, tokenIsCurrency0: a.token.toLowerCase() < quote.toLowerCase() })
+        .values({ token: a.token, pool: a.pool, quote, tokenIsCurrency0: a.token.toLowerCase() < quote.toLowerCase(), launchSqrtPriceX96 })
         .onConflictDoNothing();
     }
   } catch {

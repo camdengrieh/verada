@@ -1,0 +1,29 @@
+{
+  "ballotChain": "0xC160d81706421cC3C4C905DC73c896E96f794316",
+  "causeCatalog": "0xb5fc600147f2228Df7153Fe7feb46685Dd69fD7d",
+  "causeRegistry": "0xd032aF2A81936898b8B87b65840A934bA3E1Be40",
+  "chainId": 8453,
+  "curatorRegistry": "0xBBA50D49b083be7e4Cb087B809b1E18C33Bd42DF",
+  "deployBlock": 57393212,
+  "donationDistributor": "0x5B24531Db75E1cc630CFFdFc64b9A437fEdAD7b0",
+  "epochGovernor": "0x6c90abE8c1487c80d0FaF16305Be3589c358Aea6",
+  "factory": "0x1d4615499863aBb668db5996BFAD0665a2F735b0",
+  "feeConsolidator": "0xD010bFc2919CdF583ab23D2d7a0F3a17FB116246",
+  "feeVault": "0xa7b1aD2bDf77933A7Ad4b47c24F35d14f7646f89",
+  "hook": "0xfee83Bf58FF3bDA45a4151bcBA7eFFF20505E0c4",
+  "lpLocker": "0xd0CFCC5d02E09e6784c3f834a4AE4A5ebB5F51D9",
+  "noirKeyId": 1,
+  "noirKeys": {
+    "1": {
+      "x": "0x2256777c4da8e9bc8cc7801092436456dc7cba8f6b4f91204b34d6b2cc8d85ff",
+      "y": "0x13a5df3a44f8e1264605a7d3528d540e69e459c4b836477b309b484cc6234815"
+    }
+  },
+  "profileRegistry": "0xc1d61e4eE7F7387826dFBDC2cD19a9a93b719783",
+  "quoteRegistry": "0xE42DAD597e67f5ba20a6e6A14BA7C4Ee39071ff1",
+  "resolver": "0x0000000000000000000000000000000000000000",
+  "takeoverGovernor": "0x6ad32715cFab2543a27c778cDE3eC3613EF9818B",
+  "tallyVerifier": "0xE51FCD5b8F8b298d92AE4e47EC41263b0a517d21",
+  "transcriptLib": "0x92ae71dbf3580f1474DeA68d95721A1cA971BcDA",
+  "votingScheme": "0x3371fD6226D48FdD7DC7fa51849386e9933861fF"
+}

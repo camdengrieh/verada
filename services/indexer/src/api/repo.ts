@@ -34,6 +34,7 @@ const {
   tokenBallotSize,
   tokenFocus,
   poll,
+  ballot,
   takeoverProposal,
   takeoverToken,
   causePoolAttribution,
@@ -559,34 +560,67 @@ export const repo: Repo = {
       .limit(1);
     return row ?? null;
   },
+  async listBallots(governor, t, scope, offset, limit) {
+    const rows = await db
+      .select()
+      .from(ballot)
+      .where(and(eq(ballot.governor, governor), eq(ballot.token, t), eq(ballot.scope, scope)))
+      .orderBy(asc(ballot.ballotIndex), asc(ballot.castAt), asc(ballot.ballotRef))
+      .limit(limit)
+      .offset(offset);
+    return rows.map((r) => ({
+      ballotRef: r.ballotRef as Hex,
+      voter: r.voter as Hex,
+      weight: r.weight,
+      castAt: r.castAt,
+      txHash: r.txHash as Hex,
+      index: r.ballotIndex ?? null,
+      ex: r.ex ?? null,
+      ey: r.ey ?? null,
+      c: r.c ?? null,
+    }));
+  },
   async stats() {
     const one = async <T>(p: Promise<T[]>) => (await p)[0]!;
+    // Every money sum is split by the token's donation asset: USDC (0) in 6 decimals, ETH (1) in wei.
+    const byAsset = (amount: unknown) => ({
+      usdc: sql<string>`coalesce(sum(case when ${token.donationAsset} = 1 then 0 else ${amount} end), 0)`,
+      eth: sql<string>`coalesce(sum(case when ${token.donationAsset} = 1 then ${amount} else 0 end), 0)`,
+    });
     const tokens = await one(db.select({ n: count() }).from(token));
+    const platform = byAsset(feeTotal.platformAmount);
+    const causeAmt = byAsset(feeTotal.causeAmount);
     const fees = await one(
       db
-        .select({
-          platform: sql<string>`coalesce(sum(${feeTotal.platformAmount}), 0)`,
-          cause: sql<string>`coalesce(sum(${feeTotal.causeAmount}), 0)`,
-        })
-        .from(feeTotal),
+        .select({ platform: platform.usdc, platformEth: platform.eth, cause: causeAmt.usdc, causeEth: causeAmt.eth })
+        .from(feeTotal)
+        .leftJoin(token, eq(token.address, feeTotal.token)),
     );
     const consolidated = await one(
       db
         .select({ out: sql<string>`coalesce(sum(${feeConsolidation.settlementOut}), 0)` })
         .from(feeConsolidation),
     );
+    const donatedAmt = byAsset(donation.amount);
     const donated = await one(
       db
-        .select({ n: count(), amount: sql<string>`coalesce(sum(${donation.amount}), 0)` })
-        .from(donation),
+        .select({ n: count(), amount: donatedAmt.usdc, eth: donatedAmt.eth })
+        .from(donation)
+        .leftJoin(token, eq(token.address, donation.token)),
     );
+    const shareAmt = byAsset(liveCauseTotal.causeShare);
     const liveShare = await one(
-      db.select({ amount: sql<string>`coalesce(sum(${liveCauseTotal.causeShare}), 0)` }).from(liveCauseTotal),
+      db
+        .select({ amount: shareAmt.usdc, eth: shareAmt.eth })
+        .from(liveCauseTotal)
+        .leftJoin(token, eq(token.address, liveCauseTotal.token)),
     );
+    const liveDonatedAmt = byAsset(liveDonation.amount);
     const liveDonated = await one(
       db
-        .select({ n: count(), amount: sql<string>`coalesce(sum(${liveDonation.amount}), 0)` })
-        .from(liveDonation),
+        .select({ n: count(), amount: liveDonatedAmt.usdc, eth: liveDonatedAmt.eth })
+        .from(liveDonation)
+        .leftJoin(token, eq(token.address, liveDonation.token)),
     );
     const votes = await one(db.select({ n: count() }).from(vote));
     const finalized = await one(
@@ -603,6 +637,13 @@ export const repo: Repo = {
       liveCauseShare: big(liveShare.amount),
       liveDonatedUsdc: big(liveDonated.amount),
       liveDonations: Number(liveDonated.n),
+      eth: {
+        platformFees: big(fees.platformEth),
+        causeFees: big(fees.causeEth),
+        donated: big(donated.eth),
+        liveCauseShare: big(liveShare.eth),
+        liveDonated: big(liveDonated.eth),
+      },
       votes: Number(votes.n),
       epochsFinalized: Number(finalized.n),
       causes: Number(causes.n),

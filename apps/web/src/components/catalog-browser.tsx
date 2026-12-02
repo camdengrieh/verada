@@ -21,7 +21,6 @@ import type { CatalogOrg } from "@/lib/indexer";
 
 const PAGE = 24;
 
-export const categoryLabel = (slug: string) => CATEGORIES.find((c) => c.slug === slug)?.label ?? slug;
 export const regionLabel = (slug: string) => REGIONS.find((r) => r.slug === slug)?.label ?? slug;
 
 /** Names of catalogue orgs by cause id (lowercase), for ballots whose options are not in the registry yet. */

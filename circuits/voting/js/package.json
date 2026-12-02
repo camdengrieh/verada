@@ -1,0 +1,15 @@
+{
+  "name": "@varada/noir-voting-tools",
+  "private": true,
+  "type": "module",
+  "description": "Prototype ballot builder, tally prover and bb.js benchmarks for the Noir voting scheme (docs/design/noir-voting-scheme.md).",
+  "scripts": {
+    "fixtures": "node fixtures.mjs",
+    "bench": "node bench-bbjs.mjs"
+  },
+  "dependencies": {
+    "@aztec/bb.js": "5.0.0-nightly.20260324",
+    "@noir-lang/noir_js": "1.0.0-beta.20",
+    "viem": "^2.57.17"
+  }
+}

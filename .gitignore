@@ -8,6 +8,10 @@ out/
 cache/
 out-hooks/
 cache-hooks/
+out-noir/
+cache-noir/
+# Noir build output (circuits/voting); verifiers are regenerated into contracts/noir/src
+circuits/**/target/
 broadcast/
 dist/
 .next/
@@ -34,3 +38,8 @@ apps/web/packs/
 
 # Claude Code agent worktrees (local copies of the repo)
 .claude/worktrees/
+out-noir-ir/
+cache-noir-ir/
+
+# Per-machine Claude Code settings
+.claude/settings.local.json

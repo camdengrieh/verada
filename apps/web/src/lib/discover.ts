@@ -8,6 +8,7 @@ import type { DiscoverQuery, DiscoverToken } from "./discover-client";
 import { usdValue, type UsdQuote, type UsdValue } from "@varada/sdk";
 import { formatDonation, formatQuote, formatUsdValue, unitsToNumber } from "./format";
 import { usdcScaled } from "./donation-asset";
+import { ballotBadge } from "./ballot-state";
 import type { AppQuoteAsset } from "./quote-assets";
 import { describeQuoteAsset, findQuote } from "./quote-assets";
 
@@ -190,6 +191,12 @@ export function marketCapQuote(t: DiscoverToken): number | null {
 
 const DASH = "–";
 
+/** Market cap in dollars ("~$1.2M"); a dash when the cap or the quote asset's USD price is unknown, never a quote-asset figure. */
+export function marketCapUsdText(capQuote: number | null, quote: string | null | undefined, ctx: Pick<CardContext, "usd">): string {
+  const v = capQuote === null ? null : quoteUsdValue(capQuote, quote, ctx);
+  return v ? formatUsdValue(v.usd, v.approx) : DASH;
+}
+
 /** The library's card data for a token. Money is in dollars at the quote asset's on-chain price (no oracle), in the quote asset's own units when it has no price. */
 export function toCardToken(t: DiscoverToken, ctx: CardContext): CardToken {
   const m = t.market;
@@ -209,11 +216,12 @@ export function toCardToken(t: DiscoverToken, ctx: CardContext): CardToken {
     quote: { symbol: q.symbol, kind: q.kind, logo: q.logo },
     cause: chip.cause,
     causeLabel: chip.label,
-    marketCap: cap === null ? DASH : quoteAmountText(cap, q.symbol, m?.quote, ctx),
+    marketCap: marketCapUsdText(cap, m?.quote, ctx),
     volume24h: m?.quote ? quoteAmountText(unitsToNumber(m.volume24hQuote, qd), q.symbol, m.quote, ctx) : DASH,
     liquidity: m?.quote ? quoteAmountText(unitsToNumber(m.quoteInPool, qd), q.symbol, m.quote, ctx) : DASH,
     raised: formatDonation(t.raised, t.donationAsset, ctx.ethUsd),
     raisedPct: ctx.maxRaised > 0n ? Number((raisedScaled(t, ctx.ethUsd) * 100n) / ctx.maxRaised) : 0,
+    status: ballotBadge(t.ballot?.state) ?? undefined,
   };
 }
 

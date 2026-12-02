@@ -38,6 +38,7 @@ import { currentEpochOf, gracesOf, scheduleWindow, timingFields } from "./timing
 import { toProposal } from "./takeover";
 import { type LiveRepo, toLiveView } from "./live";
 import { DISCOVER_SORTS, filterAndPage, type DiscoverRepo } from "./discover";
+import type { EthPriceFeed } from "./eth-price";
 import {
   type HolderLabel,
   type MarketRepo,
@@ -78,8 +79,10 @@ export interface ApiDeps {
   donors?: DonorsRepo;
   /** Primary names that are `varada.eth` subnames, for wallet donors. */
   names?: NameLookup;
-  /** USD per ETH used only to order the cause leaderboard; clients convert with a live price. */
+  /** USD per ETH used to order mixed USDC/ETH rankings when `ethPrice` has no value; clients convert with a live price. */
   ethUsdReference?: number;
+  /** Live ETH/USD (public price APIs, cached in memory). Without it, or while it has no value, rankings use `ethUsdReference`. */
+  ethPrice?: Pick<EthPriceFeed, "current">;
   /** Trades and holders; `/api/tokens/:address/{trades,holders,market}` answer 503 without it. */
   market?: MarketRepo;
   /** Token list with market summaries; `/api/discover` answers 503 without it. */
@@ -87,10 +90,26 @@ export interface ApiDeps {
   /** Weekly reports on Swarm. */
   reports?: ReportFetcher;
   bus?: ActivityBus;
+  /** The indexed chain, served by `/api/chain`; 503 without it. */
+  chain?: ChainInfo;
   limiter?: RateLimiter;
   /** x402 facilitators; built from `config.x402` when omitted (tests inject fakes). */
   x402Facilitators?: FacilitatorClient[];
   now?: () => number;
+}
+
+/** What `/api/chain` answers: which chain and contracts this indexer serves. */
+export interface ChainInfo {
+  chainId: number;
+  /** Ponder chain name (`mainnet`, `base`), the key of `/status`. */
+  name: string;
+  explorer: string;
+  /** `zama` on Ethereum, `noir` on Base (from the deployment record). */
+  votingScheme: "zama" | "noir";
+  /** USDC on the chain: the settlement asset amounts are reported in. */
+  settlementAsset: Hex;
+  startBlock: number;
+  contracts: Record<string, Hex>;
 }
 
 const CACHE = {
@@ -270,6 +289,10 @@ const ActiveTokensQuery = z.object({ sinceEpoch: EpochParam, sinceTime: EpochPar
 const ProposalParam = z.string().regex(/^\d{1,20}$/, "must be a non-negative integer");
 /** uint256 poll scope (an epoch index or a proposal id). */
 const ScopeParam = z.string().regex(/^\d{1,78}$/, "must be a non-negative integer");
+const BallotPageQuery = z.object({
+  offset: z.coerce.number().int().min(0).max(1_000_000_000).default(0),
+  limit: z.coerce.number().int().min(1).max(1000).default(500),
+});
 
 /** Profile block of a token detail; null until the registry has registered the token. */
 function profileOf(t: TokenRow, textRecords: { key: string; value: string }[]) {
@@ -362,6 +385,10 @@ export function createApi(deps: ApiDeps): Hono {
     deps.bus ??
     new ActivityBus(() => repo.listActivity({ limit: 100 }), config.ssePollMs);
   let sseClients = 0;
+  /** Live ETH/USD, or null (no feed, or no source answered within the last hour). Never waits on the network. */
+  const liveEthUsd = () => deps.ethPrice?.current() ?? null;
+  /** The price mixed USDC/ETH rankings use: live, else the fixed reference. */
+  const rankingEthUsd = () => liveEthUsd()?.usd ?? deps.ethUsdReference ?? DEFAULT_ETH_USD_REFERENCE;
 
   const app = new Hono();
   app.use("*", corsMiddleware(config.corsOrigins));
@@ -381,6 +408,11 @@ export function createApi(deps: ApiDeps): Hono {
   });
 
   app.get("/api/health", (c) => send(c, { status: "ok" }, CACHE.none));
+
+  app.get("/api/chain", (c) => {
+    if (!deps.chain) return c.json({ error: "chain_unavailable" }, 503);
+    return send(c, deps.chain, CACHE.catalog);
+  });
 
   // ---- paid data (x402); absent unless enabled
   mountX402(app, {
@@ -810,8 +842,11 @@ export function createApi(deps: ApiDeps): Hono {
       offset = o;
     }
     const all = await deps.discover.items();
+    const live = liveEthUsd();
     const r = filterAndPage(all, {
       sort: p.data.sort,
+      // `raised` compares in USD: live ETH price, else the fixed reference.
+      ethUsd: live?.usd ?? deps.ethUsdReference ?? DEFAULT_ETH_USD_REFERENCE,
       mode: p.data.mode,
       periods: p.data.periods,
       quotes: p.data.quotes,
@@ -822,7 +857,11 @@ export function createApi(deps: ApiDeps): Hono {
       offset,
       limit: p.data.limit,
     });
-    return send(c, { items: r.items, nextCursor: r.nextOffset === null ? null : encodeOffset(r.nextOffset), total: r.total }, CACHE.list);
+    return send(
+      c,
+      { items: r.items, nextCursor: r.nextOffset === null ? null : encodeOffset(r.nextOffset), total: r.total, ethUsd: live?.usd ?? null },
+      CACHE.list,
+    );
   });
 
   app.get("/api/tokens/by-label/:label", async (c) => {
@@ -965,8 +1004,9 @@ export function createApi(deps: ApiDeps): Hono {
       if (o === null) return bad(c, [{ path: "cursor", message: "invalid cursor" }]);
       offset = o;
     }
-    // Ranking mixes USDC and ETH gifts at a reference price (display re-ranks with the live price).
-    const ranked = rankCauseTotals(await deps.causeTotals.totals(), deps.ethUsdReference ?? DEFAULT_ETH_USD_REFERENCE);
+    // Ranking mixes USDC and ETH gifts at the live ETH price, else a fixed reference (display re-ranks with its own price).
+    const ethUsd = rankingEthUsd();
+    const ranked = rankCauseTotals(await deps.causeTotals.totals(), ethUsd);
     const pageRows = ranked.slice(offset, offset + p.data.limit);
     const orgs = new Map(
       (deps.catalog?.causes(pageRows.map((r) => r.causeId)) ?? []).map((o) => [o.causeId.toLowerCase(), o]),
@@ -982,7 +1022,7 @@ export function createApi(deps: ApiDeps): Hono {
         // `donated` is USDC (6 decimals) given by USDC-donation tokens; `donatedEth` is wei given by
         // ETH-donation tokens. USD = donated / 1e6 + donatedEth / 1e18 * ETH price.
         ethDecimals: 18,
-        ethUsdReference: deps.ethUsdReference ?? DEFAULT_ETH_USD_REFERENCE,
+        ethUsdReference: ethUsd,
         totals: {
           causes: ranked.length,
           donations: ranked.reduce((n, r) => n + r.donations, 0),
@@ -1004,7 +1044,7 @@ export function createApi(deps: ApiDeps): Hono {
           };
         }),
         // Per category through the catalogue; empty while the catalogue is not loaded.
-        byCategory: allOrgs ? totalsByCategory(ranked, (id) => byId.get(id.toLowerCase()), deps.ethUsdReference ?? DEFAULT_ETH_USD_REFERENCE) : [],
+        byCategory: allOrgs ? totalsByCategory(ranked, (id) => byId.get(id.toLowerCase()), ethUsd) : [],
         nextCursor: next < ranked.length ? encodeOffset(next) : null,
       },
       CACHE.causes,
@@ -1236,7 +1276,8 @@ export function createApi(deps: ApiDeps): Hono {
       {
         quote: m?.quote ?? null,
         quoteDecimals: m?.quoteDecimals ?? null,
-        price: stat ? price(stat.lastSqrtPriceX96) : null,
+        // The last trade's price, else the launch price (a pool nobody has traded yet).
+        price: stat ? price(stat.lastSqrtPriceX96) : m?.launchSqrtPriceX96 ? price(m.launchSqrtPriceX96) : null,
         lastTradeAt: stat?.lastTradeAt ?? null,
         lifetime: stat
           ? { trades: stat.trades, buys: stat.buys, sells: stat.sells, volumeQuote: stat.volumeQuote, volumeToken: stat.volumeToken }
@@ -1274,9 +1315,38 @@ export function createApi(deps: ApiDeps): Hono {
     return send(c, row, CACHE.detail);
   });
 
+  /**
+   * A poll's ballots in chain order, `limit` (default 500, at most 1000) from `offset`. On Noir each
+   * carries its chain `index` and public ciphertext (`ex`, `ey`, `c`), so the keeper can rebuild and
+   * prove the tally without scanning logs; `next` is the offset of the following page, or null.
+   */
+  app.get("/api/polls/:governor/:token/:scope/ballots", async (c) => {
+    if (!repo.listBallots) return c.json({ error: "ballots_unavailable" }, 503);
+    const g = parse(c, addressSchema, c.req.param("governor"));
+    if (!g.ok) return g.res;
+    const t = parse(c, addressSchema, c.req.param("token"));
+    if (!t.ok) return t.res;
+    const sc = parse(c, ScopeParam, c.req.param("scope"));
+    if (!sc.ok) return sc.res;
+    const q = parse(c, BallotPageQuery, { offset: c.req.query("offset"), limit: c.req.query("limit") });
+    if (!q.ok) return q.res;
+    const row = await repo.getPoll(g.data, t.data, BigInt(sc.data));
+    if (!row) return send(c, { error: "not_found" }, CACHE.none, 404);
+    const items = await repo.listBallots(g.data, t.data, BigInt(sc.data), q.data.offset, q.data.limit);
+    const next = items.length === q.data.limit ? q.data.offset + items.length : null;
+    return send(c, { ballotCount: row.ballotCount, processed: row.processed ?? 0, items, next }, row.isFinal ? CACHE.detail : CACHE.list);
+  });
+
   app.get("/api/stats", async (c) => {
     const s = await repo.stats();
-    return send(c, { decimals: 6, currency: "USDC", ...s }, CACHE.stats);
+    // `ethUsd`: USD per ETH from public price APIs (null when unknown), to price the `eth.*` wei sums;
+    // `ethUsdAt`: when it was fetched (Unix seconds).
+    const p = liveEthUsd();
+    return send(
+      c,
+      { decimals: 6, currency: "USDC", ...s, ethUsd: p?.usd ?? null, ethUsdAt: p ? Math.floor(p.at / 1000) : null },
+      CACHE.stats,
+    );
   });
 
   /**

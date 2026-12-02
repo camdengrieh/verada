@@ -1,6 +1,7 @@
 import { parseArgs } from "node:util";
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
+import { writeFileSync } from "node:fs";
 import { createPublicClient, http, type Hex } from "viem";
 import {
   contenthashToSwarmReference,
@@ -14,6 +15,7 @@ import {
 import { SITE_FEED_TOPIC, feedIdentity } from "./feed.js";
 import { sizeReport, validateExport, validatePack } from "./validate.js";
 import { estimateStamp } from "./stamp.js";
+import { formatShellEnv, readDeploymentRecords, releaseConfig } from "./release-config.js";
 
 const HELP = `varada-publish <command> [options]
 
@@ -27,6 +29,7 @@ const HELP = `varada-publish <command> [options]
   feed-read        read the latest reference of a feed (read-only)
   ens-contenthash  swarm reference -> contenthash + calldata (never signs or sends)
   verify           check an ENS name's contenthash equals a swarm reference
+  release-config   build env and production config.json for a deployment record (read-only)
 
 Common: --dir <out dir> (default apps/web/out)
 build:    --cmd "<command>" (default "pnpm --filter @varada/web build")
@@ -40,6 +43,9 @@ feed-update: --ref <site reference> [--topic varada-site] --execute
 feed-read: --owner <0x address> [--topic varada-site]   env: BEE_URL
 ens-contenthash: --ref <hex|bzz://hex> --name <ens name> [--rpc <url>|env ETH_RPC_URL] [--resolver <addr>]
           [--registry <TokenProfileRegistry>] prints setDefaultContenthash calldata for the Varada resolver
+release-config: --deployments <contracts/deployments/<chain>.json> [--format env|json] [--out <config.json path>]
+          [--dry-run]  env: INDEXER_URLS (or NO_INDEXER=1: chain reads only), SITE_NOTICE (banner), PUBLISHER_URL, SWARM_GATEWAY_URL, REPORTS_PACK_REF,
+          ZAMA_RELAYER_URL (chain 1 only), ANON_RPC_NETWORK, PRIVATE_RPC_URLS, WALLETCONNECT_PROJECT_ID
 verify:   --name <ens name> --ref <hex> --rpc <url>|env ETH_RPC_URL [--gateway <https://...>]
 `;
 
@@ -64,6 +70,9 @@ const { positionals, values: v } = parseArgs({
     topic: { type: "string", default: SITE_FEED_TOPIC },
     owner: { type: "string" },
     gateway: { type: "string" },
+    deployments: { type: "string" },
+    format: { type: "string", default: "env" },
+    out: { type: "string" },
     help: { type: "boolean", default: false },
   },
 });
@@ -105,6 +114,43 @@ async function main() {
     }
     case "validate":
       return validateAndReport(dir);
+    case "release-config": {
+      if (!v.deployments) fail("--deployments <path to contracts/deployments/<chain>.json> is required");
+      const { record, live } = readDeploymentRecords(resolve(v.deployments));
+      const e = process.env;
+      let rc;
+      try {
+        rc = releaseConfig(
+          record,
+          {
+            indexerUrls: e.INDEXER_URLS,
+            noIndexer: e.NO_INDEXER === "1" || e.NO_INDEXER === "true",
+            siteNotice: e.SITE_NOTICE,
+            publisherUrl: e.PUBLISHER_URL,
+            swarmGatewayUrl: e.SWARM_GATEWAY_URL,
+            reportsPackRef: e.REPORTS_PACK_REF,
+            zamaRelayerUrl: e.ZAMA_RELAYER_URL,
+            anonRpcNetwork: e.ANON_RPC_NETWORK,
+            privateRpcUrls: e.PRIVATE_RPC_URLS,
+            walletConnectProjectId: e.WALLETCONNECT_PROJECT_ID,
+            dryRun: v["dry-run"],
+          },
+          live,
+        );
+      } catch (err) {
+        fail((err as Error).message);
+      }
+      for (const w of rc.warnings) console.error(`warn: ${w}`);
+      const json = `${JSON.stringify(rc.runtime, null, 2)}\n`;
+      if (v.out) {
+        writeFileSync(resolve(v.out), json);
+        console.error(`wrote ${v.out} (chain ${rc.chainId}, ${rc.votingScheme} voting)`);
+      }
+      if (v.format === "json") process.stdout.write(json);
+      else if (v.format === "env") console.log(`${formatShellEnv(rc.env)}\nexport RELEASE_VOTING_SCHEME='${rc.votingScheme}'`);
+      else fail("--format must be env or json");
+      return;
+    }
     case "upload": {
       const rep = validateExport(dir);
       if (rep.errors.length) {

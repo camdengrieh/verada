@@ -17,6 +17,7 @@ import type { AppConfig } from "./config";
 import type { DataDeps } from "./data";
 import type { ActivityItem, CatalogOrg, CauseSummary, EpochDetail, OptionSource, PollSummary, TokenFocus } from "./indexer";
 import { txUrl } from "./explorer";
+import { causeLabel } from "./cause-label";
 
 // ---- causes, regions and option labels
 
@@ -78,12 +79,14 @@ export interface BallotOptionInputs {
   /** Curator score (0-100) by lowercase cause id, shown on curated options. */
   scores?: ReadonlyMap<string, number>;
   focus?: Pick<TokenFocus, "categories"> | null;
+  /** ENS parent (`varada.eth`): an org with a label but no name shows as `<label>.org.<parent>`. */
+  ensParent?: string;
 }
 
-/** "Org name" or a shortened id while the name loads. */
-export function optionName(id: string, inputs: Pick<BallotOptionInputs, "orgs" | "causes">): string {
+/** "Org name", else `<label>.org.<parent>`, else a shortened id while the name loads. */
+export function optionName(id: string, inputs: Pick<BallotOptionInputs, "orgs" | "causes" | "ensParent">): string {
   const key = id.toLowerCase();
-  return inputs.orgs?.get(key)?.name ?? inputs.causes?.get(key)?.name ?? (id.length > 14 ? `${id.slice(0, 8)}…${id.slice(-4)}` : id);
+  return causeLabel(key, { catalog: inputs.orgs, causes: inputs.causes, ensParent: inputs.ensParent });
 }
 
 /** The options as `BallotOptionData` (id = ballot index). Options with an unknown source are listed under Rotation. */

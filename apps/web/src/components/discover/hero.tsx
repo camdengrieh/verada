@@ -16,17 +16,17 @@ const USD0: Intl.NumberFormatOptions = { style: "currency", currency: "USD", max
 /** Stats strip values: counting numbers when the indexer answered, a dash when it did not. */
 export function heroStats(totals: PlatformTotals | null): HeroStat[] {
   return [
-    { label: "Raised for causes", value: totals ? totals.raisedUsd : "–", format: USD0, live: totals !== null },
+    { label: "Raised for causes", value: totals?.raisedUsd ?? "–", format: USD0, live: totals?.raisedUsd != null },
     { label: "Coins launched", value: totals ? totals.tokens : "–" },
     { label: "Donations made", value: totals ? totals.donations : "–" },
   ];
 }
 
 /** The home page hero with the platform's real totals from `/api/stats`. */
-export function HomeHero({ stats }: { stats: Stats | undefined }) {
+export function HomeHero({ stats, ethUsd = null }: { stats: Stats | undefined; ethUsd?: number | null }) {
   const config = useAppConfig();
   const rel = useRel();
-  const totals = platformTotals(stats);
+  const totals = platformTotals(stats, ethUsd);
   return (
     <HeroHome
       headline="Memecoins that give back"
@@ -39,7 +39,7 @@ export function HomeHero({ stats }: { stats: Stats | undefined }) {
       }
       art={<PaintedImage name="scenes/harambe-v1" asset={ASSETS["scenes/harambe-v1"]} alt="Painted scene: a gorilla in rainbow shades in a jungle" sizes="(min-width: 1024px) 40vw, 90vw" priority />}
       accents={[
-        totals && totals.raisedUsd > 0 ? (
+        totals?.raisedUsd ? (
           <Badge key="raised" tone="cause" shape="pill" className="num shadow-paper">
             {formatUsd(totals.raisedUsd)} raised
           </Badge>

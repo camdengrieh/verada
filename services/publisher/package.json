@@ -8,10 +8,12 @@
     "start": "tsx src/index.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "e2e:zama": "tsx scripts/zama-e2e.ts"
+    "e2e:zama": "tsx scripts/zama-e2e.ts",
+    "noir-key": "tsx scripts/noir-key.ts"
   },
   "dependencies": {
     "@hono/node-server": "^1.19.5",
+    "@noir-lang/noir_js": "1.0.0-beta.20",
     "@varada/arkiv-registry": "workspace:*",
     "@varada/curator": "workspace:*",
     "@varada/sdk": "workspace:*",

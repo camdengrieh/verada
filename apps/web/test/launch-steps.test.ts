@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   canAdvance,
+  capMode,
+  DEFAULT_MARKET_CAP_USD,
   feeErrors,
   firstInvalidStep,
   initialWizardState,
@@ -8,7 +10,11 @@ import {
   labelForName,
   marketCapError,
   pairErrors,
+  quoteMarketCapOf,
+  realisedCap,
+  startTickOf,
   toLaunchInput,
+  usdMarketCapError,
   validateStep,
   type WizardState,
 } from "@/lib/launch-steps";
@@ -189,5 +195,55 @@ describe("labelBlockedText", () => {
     expect(labelBlockedText("paws", reserved, reserved.allowedCreator.toUpperCase().replace("0X", "0x"))).toBeUndefined();
     expect(labelBlockedText("paws", { kind: "available" })).toBeUndefined();
     expect(labelBlockedText("paws", { kind: "unknown", reason: "profileRegistryAddress is not configured" })).toBeUndefined();
+  });
+});
+
+describe("starting market cap in USD", () => {
+  const priced = (over: Partial<WizardState> = {}) => filled({ quotePriceUsd: 2_500, allowedQuotes: [filled().input.quoteAsset.toLowerCase()], ...over });
+
+  it("defaults every launch to 20,000 USD", () => {
+    expect(DEFAULT_MARKET_CAP_USD).toBe("20000");
+    expect(initialWizardState(SALT).marketCapUsd).toBe("20000");
+  });
+
+  it("converts USD to quote units at the pair's price, then to the start tick", () => {
+    const s = priced();
+    expect(capMode(s)).toBe("usd");
+    expect(quoteMarketCapOf(s)).toBe(8); // 20,000 USD at 2,500 USD per ETH
+    expect(startTickOf(s)).toBe(startTickFromMarketCap(8));
+    expect(startTickOf(s)).toBe(-232_600);
+    expect(pairErrors(s)).toEqual({});
+    const r = parseLaunchInput(toLaunchInput(s));
+    expect(r.ok && r.params.startTick).toBe(-232_600);
+  });
+
+  it("gives back the USD cap the rounded tick realises", () => {
+    const real = realisedCap(-232_600, 2_500);
+    expect(real.quote).toBeCloseTo(7.9216, 3);
+    expect(real.usd).toBeCloseTo(19_804, 0);
+    expect(real.price).toBeCloseTo(priceFromTick(-232_600), 20);
+    expect(realisedCap(-232_600, null).usd).toBeNull();
+  });
+
+  it("keeps the factory's range check for a USD cap", () => {
+    expect(pairErrors(priced({ marketCapUsd: "1e30" })).marketCap).toMatch(/outside the range/);
+    expect(pairErrors(priced({ marketCapUsd: "0.0000001" })).marketCap).toMatch(/outside the range/);
+    expect(pairErrors(priced({ marketCapUsd: "" })).marketCap).toMatch(/above zero/);
+    expect(usdMarketCapError("20000", 2_500)).toBeUndefined();
+  });
+
+  it("falls back to quote units when the pair has no USD price", () => {
+    const s = filled({ quotePriceUsd: null, marketCapUsd: "20000", marketCap: "10" });
+    expect(capMode(s)).toBe("quote");
+    expect(startTickOf(s)).toBe(-230_200);
+    expect(pairErrors({ ...s, allowedQuotes: [s.input.quoteAsset.toLowerCase()] })).toEqual({});
+    expect(pairErrors({ ...s, marketCap: "1e40" }).marketCap).toMatch(/outside the range/);
+  });
+
+  it("waits for the price while it is being read", () => {
+    const s = filled({ quotePriceUsd: null, quotePriceLoading: true });
+    expect(capMode(s)).toBe("loading");
+    expect(startTickOf(s)).toBeNull();
+    expect(pairErrors(s).marketCap).toMatch(/USD price/);
   });
 });

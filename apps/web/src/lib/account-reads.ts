@@ -9,9 +9,9 @@
  * chain with this client, or fetch public data and filter it in the browser.
  */
 import { createPublicClient, type Address, type PublicClient } from "viem";
-import { mainnet } from "viem/chains";
+import { appChain } from "./app-chain";
 import type { PrivateRpc } from "./private-rpc";
 
 export function createAccountClient(rpc: PrivateRpc, account: Address): PublicClient {
-  return createPublicClient({ chain: mainnet, transport: rpc.transport({ kind: "account", address: account }) }) as PublicClient;
+  return createPublicClient({ chain: appChain().chain, transport: rpc.transport({ kind: "account", address: account }) }) as PublicClient;
 }

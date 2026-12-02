@@ -5,15 +5,15 @@
  * address (opt-in); otherwise the donation is anonymous and the app never shows its address.
  */
 import { erc20Abi, isAddress, type Address, type PublicClient } from "viem";
-import { CHAIN_ID, SETTLEMENT_ASSET, USDC_DECIMALS } from "@varada/sdk";
+import { USDC_DECIMALS } from "@varada/sdk";
+import { appChainOf, MAINNET_FORK_CHAIN_ID } from "./app-chain";
 import { agentVaultAbi } from "@varada/sdk/abis";
 
-/** Local anvil fork of mainnet: same USDC address. */
-export const MAINNET_FORK_CHAIN_ID = 31337;
+export { MAINNET_FORK_CHAIN_ID };
 
-/** USDC on `chainId` (mainnet, or a local mainnet fork), or null where Varada has no deployment. */
+/** USDC on `chainId`: Ethereum, Base, or a local fork of Ethereum (31337); null on any other chain. */
 export function usdcAddress(chainId: number): Address | null {
-  return chainId === CHAIN_ID || chainId === MAINNET_FORK_CHAIN_ID ? SETTLEMENT_ASSET : null;
+  return chainId === 1 || chainId === 8453 || chainId === MAINNET_FORK_CHAIN_ID ? appChainOf(chainId).external.usdc : null;
 }
 
 export type UsdcInput = { ok: true; amount: bigint } | { ok: false; error: string };

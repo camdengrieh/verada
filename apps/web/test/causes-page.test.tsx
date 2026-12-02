@@ -5,6 +5,7 @@ import { CausesExplorer } from "@/components/causes/causes-explorer";
 import { leaderboardEntries } from "@/components/causes/causes-leaderboard";
 import { CatalogBrowser } from "@/components/catalog-browser";
 import { IndexerClient } from "@/lib/indexer";
+import { SiteRootContext } from "@/lib/site-root";
 
 class Observer {
   observe() {}
@@ -121,6 +122,20 @@ describe("CausesExplorer", () => {
     const link = within(grid).getAllByRole("link", { name: /Curator agent/ })[0]!;
     expect(link.getAttribute("href")).toMatch(/^\/bzz\/abc123\/agent\/[a-z-]+\/$/);
     expect(link.getAttribute("href")).not.toContain("/causes/");
+  });
+
+  it("links Launch a coin to the site's launch page, not a directory under /causes/", async () => {
+    window.history.replaceState(null, "", "/causes/?category=hunger");
+    // The app shell's root for /causes/ is "../" in the prerender and after hydration alike.
+    wrap(
+      <SiteRootContext.Provider value="../">
+        <CausesExplorer />
+      </SiteRootContext.Provider>,
+    );
+    const launch = await screen.findByRole("link", { name: "Launch a coin" });
+    expect(launch).toHaveAttribute("href", "../launch/");
+    expect(new URL(launch.getAttribute("href")!, "https://varada.eth.limo/causes/?category=hunger").pathname).toBe("/launch/");
+    expect(new URL(launch.getAttribute("href")!, "https://gw.example/bzz/abc123/causes/").pathname).toBe("/bzz/abc123/launch/");
   });
 
   it("says so when the catalogue is not loaded (503)", async () => {

@@ -1,11 +1,68 @@
 import { describe, expect, it, vi } from "vitest";
 import { subscribeActivity } from "@/lib/activity-stream";
-import { IndexerClient, toPage, toToken } from "@/lib/indexer";
+import { IndexerClient, catalogCauseChunks, toPage, toToken } from "@/lib/indexer";
 import { loadTokens, type DataDeps } from "@/lib/data";
 import { envDefaults } from "@/lib/config";
 
 const res = (body: unknown, status = 200) => ({ ok: status < 400, status, json: async () => body });
 const F = (fn: unknown) => fn as typeof fetch;
+
+// The 32 cause ids of $MUDRA's epoch 133 ballot on mainnet (`/api/epochs/<token>/133` options).
+const BALLOT_133 = [
+  "0x460aeefd54e0813552e28639bce4e017fc5ba25bcd28097aaf50652798b87041", "0xc7f7901b41ac312da7c067187512014c351bfe1a2eb6cabc2369e7d7ef4f37bc",
+  "0x505fab3ac709d2849665f91c235acb4eeda0792a25c4e6595f14f030b7bfe3f6", "0x3f40e77ae1c39d3dfbe247648f53010f6258db20b5a149e9b948ddb9dacbb882",
+  "0x38a2e594f8a8d533c6430b738bdbd3db5cffd3d077091c6b4df5d84f703a5209", "0x6b8fd63e130fd23d0dc2a52eeb1a9c3a32e8db9030938bc8ab83c5d1041e6bb5",
+  "0x7fbc62aae7b20f7c1531c4a197adda6b24e1d06273fc5f07fc7744dba73000cc", "0x777ac8358e284bb73a9d528911ead11b35d82951f649e59f64210b06d3124f9c",
+  "0x757ef5678f83a35f5e88643020f403d67a28f16a4a8977da4d0265779dcfae8d", "0x5fc8e90758676188810abad7508c5fa9b264c7fa4e608ba749126637fafc7ff3",
+  "0x40331ed2d6efc81ed0848950f2cca180734eec9e366cd5ed1c6f76a19881a517", "0x6cc06ea5c0f43b95e21dc14613383d017acf51d8ded5e6c2ab682eb3e1f1c5b8",
+  "0xb9138ffe589f889e8ef2124591d3aada9f3d92d155d239b3c18447e46220e72e", "0x9c4ea9fbfbba837fa4e9e73b6f5584375f5aeb5deebd42814a3dcbc2d44a9e02",
+  "0x97364a03edee60d17a7e6a61b1c789c11209955b84b189d3556693d51f052455", "0x5ed5c0cf48494057110d0f959ffa0ceb1a60b18923aaf2d674041e5651822c4e",
+  "0x007af602dc45ec92a999d0ef8bda9330886d62cb3ffd0ada76f8ac1f4685a936", "0x22fd93203746d37533a2d9612abb8f69d2fefb5d5d24d7f266e314e56cf93782",
+  "0x511cd93afae11042ff4ae95bd7ee2235de4e68e51e82a3edc9f2b68e24b1f7a8", "0x3c08738ffd6c2a089026a9be5c5dd5a65460a18015d4b63518086eb95ef652e4",
+  "0x042c8147e9587eb2a9daf6c296d319c93756387f52c9d17c34e7a93764e31f64", "0x6198f8f9f64875a25b50505bd38659f8a9236e89b7a959a5f4beb0f2e29604b7",
+  "0x24d96e017dc26d2e6fe308b7a102bbaea70d66311da74b9a8cf832cc94c45ef6", "0xbed358e8edb09bda6e844e9b868e7cf87deca1587ad2a70bf1bb34450efb1ce6",
+  "0xeafdad7c5d17c2ec08d103f38f16ce4fc6b76a946c1969d40d2ab9e844dcb8ce", "0xefeae4955e5d30e7690c9e2a441e211ed9c630f9177106a105d6ce64c1849c84",
+  "0x93419f05ec054200325cf308f93f6ed85667aa5a037ee3d3d0b934f858e26447", "0x5ae0b61e9b631f2931fddc283cb150eb76c43bacba94f7c16f56960c52cedab7",
+  "0x249d83f1c9bb032ec3f6fdb71f000b74566a0d1ffb937e61532c8793a62080c8", "0xc539b22fcb8eb88ea10c57a2b09c0f89271a6bfa2d61e338145a15312bc6b436",
+  "0x4e77e963f98859f87ffce30bf080ad975f9139cf670638218e7e544d92c6161e", "0xca2b325947203e0c4069d22ddaba7f94db446ac769e27b286ca82dae6672d9dd",
+];
+
+describe("IndexerClient.catalogCauses", () => {
+  // The indexer refuses URLs over MAX_URL_LENGTH (2048) with 414, counting origin and path.
+  const ORIGIN = "https://d37zzxh0cpheuu.cloudfront.net";
+  const indexerLike = () =>
+    vi.fn(async (url: string) => {
+      if (url.length > 2048) return res({ error: "uri_too_long" }, 414);
+      const ids = new URL(url).searchParams.get("ids")!.split(",");
+      return res({ items: ids.map((causeId, i) => ({ causeId, orgId: `0x${"31".repeat(9)}${"00".repeat(23)}`, name: `Charity ${causeId.slice(2, 8)}`, label: `charity-${i}` })) });
+    });
+
+  it("names every option of a full 32-option ballot without a URL the indexer refuses", async () => {
+    const fn = indexerLike();
+    const c = new IndexerClient([ORIGIN], { fetchImpl: F(fn) });
+    const names = await c.catalogCauses(BALLOT_133);
+    expect(names.size).toBe(32);
+    for (const id of BALLOT_133) expect(names.get(id)?.name).toBe(`Charity ${id.slice(2, 8)}`);
+    expect(fn.mock.calls.length).toBeGreaterThan(1);
+    for (const [url] of fn.mock.calls) expect((url as string).length).toBeLessThanOrEqual(2048);
+  });
+
+  it("would have been refused as one request (the bug: every option showed its hex id)", () => {
+    const one = `${ORIGIN}/api/catalog/causes?${new URLSearchParams({ ids: BALLOT_133.join(",") })}`;
+    expect(one.length).toBeGreaterThan(2048);
+  });
+
+  it("splits by encoded length and the route's 50-id cap, keeping every id once", () => {
+    const many = Array.from({ length: 120 }, (_, i) => `0x${i.toString(16).padStart(64, "0")}`);
+    const chunks = catalogCauseChunks(many);
+    expect(chunks.flat()).toEqual(many);
+    for (const ch of chunks) {
+      expect(ch.length).toBeLessThanOrEqual(50);
+      expect(encodeURIComponent(ch.join(",")).length).toBeLessThanOrEqual(1400);
+    }
+    expect(catalogCauseChunks([])).toEqual([]);
+  });
+});
 
 describe("IndexerClient.catalogPool", () => {
   it("reads the pool size, and treats a reply without one as unknown rather than empty", async () => {
@@ -222,5 +279,27 @@ describe("profile, epoch and takeover routes", () => {
     expect(await c.takeovers("0x1")).toHaveLength(1);
     expect((await c.quoteAssets())[0]).toMatchObject({ asset: "0xa", active: true });
     expect(fn.mock.calls[2]?.[0]).toBe("https://a.test/quote-assets?active=true");
+  });
+});
+
+describe("no indexer configured", () => {
+  it("constructs, and fails each request instead of throwing while the app renders", async () => {
+    const fetchImpl = vi.fn();
+    const client = new IndexerClient([], { fetchImpl: fetchImpl as unknown as typeof fetch });
+    await expect(client.get("/api/tokens")).rejects.toThrow("No indexer configured");
+    expect(await client.health()).toBe(false);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+});
+
+describe("activity stream without an indexer", () => {
+  it("opens no EventSource and polls nothing", () => {
+    const ES = vi.fn();
+    const client = new IndexerClient([]);
+    const activity = vi.spyOn(client, "activity");
+    const stop = subscribeActivity(client, { onItems: () => {}, eventSourceImpl: ES as unknown as typeof EventSource });
+    expect(ES).not.toHaveBeenCalled();
+    expect(activity).not.toHaveBeenCalled();
+    stop();
   });
 });

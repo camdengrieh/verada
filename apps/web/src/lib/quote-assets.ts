@@ -1,5 +1,5 @@
 import { getAddress, isAddress, type Address } from "viem";
-import { EXTERNAL_ADDRESSES, ONDO_TOKENS, ondoSymbolOf, type OndoTokenKind } from "@varada/sdk";
+import { BASE_EXTERNAL_ADDRESSES, EXTERNAL_ADDRESSES, ONDO_TOKENS, ondoSymbolOf, type OndoTokenKind } from "@varada/sdk";
 import type { QuoteAsset, QuoteAssetKind } from "@varada/ui/components/varada/quote-asset";
 import type { ImageSource } from "@varada/ui/components/varada/shared";
 import { ondoName } from "./ondo-names";
@@ -37,9 +37,43 @@ const CRYPTO: ReadonlyMap<string, { symbol: string; name: string }> = new Map(
       ["0x7Fc66500c84A76Ad7e9c93437bFc5Ac33E2DDaE9", "AAVE", "Aave"],
       ["0x6B175474E89094C44Da98b954EedeAC495271d0F", "DAI", "Dai"],
       ["0xdAC17F958D2ee523a2206206994597C13D831ec7", "USDT", "Tether USD"],
+      // Base (contracts/script/config/base-routes.json). cbBTC has the same address on both chains.
+      [BASE_EXTERNAL_ADDRESSES.weth, "WETH", "Wrapped Ether"],
+      [BASE_EXTERNAL_ADDRESSES.usdc, "USDC", "USD Coin"],
     ] as const
   ).map(([address, symbol, name]) => [address.toLowerCase(), { symbol, name }] as const),
 );
+
+/**
+ * Coinbase tokenized stocks on Base (8 decimals, B20 native tokens), from the Base quote survey
+ * (contracts/script/config/base-routes.json): the four with routable depth first, then the others
+ * the survey names, so a later registry addition is still named. `ondo` is the matching Ondo
+ * symbol, whose logo the stocks pack already has.
+ */
+const COINBASE_STOCKS: ReadonlyMap<string, { symbol: string; name: string; ondo: string }> = new Map(
+  (
+    [
+      ["0xb20000000000000000000078ee7ce2fE4908108C", "NVDAc", "NVIDIA", "NVDAon"],
+      ["0xb200000000000000000000C2e324d24d7eEcd1fb", "AAPLc", "Apple", "AAPLon"],
+      ["0xb2000000000000000000004884b426556b92883d", "MSTRc", "Strategy", "MSTRon"],
+      ["0xb2000000000000000000002D0BA3164cc74f58B7", "GOOGLc", "Alphabet", "GOOGLon"],
+      ["0xb2000000000000000000001e800a7f5189430cD0", "TSLAc", "Tesla", "TSLAon"],
+      ["0xb200000000000000000000d9192b6B456483C2E8", "AMZNc", "Amazon", "AMZNon"],
+      ["0xb2000000000000000000008bC8786B856E61707C", "METAc", "Meta", "METAon"],
+      ["0xB200000000000000000000Ab99cFa739E253872B", "MSFTc", "Microsoft", "MSFTon"],
+    ] as const
+  ).map(([address, symbol, name, ondo]) => [address.toLowerCase(), { symbol, name: `${name} (Coinbase tokenized stock)`, ondo }] as const),
+);
+
+/** A Coinbase tokenized stock on Base, by address. */
+export function coinbaseStockOf(address: string): { symbol: string; name: string; ondo: string } | undefined {
+  return COINBASE_STOCKS.get(address.toLowerCase());
+}
+
+/** The symbol whose logo stands for a quote asset (a Coinbase stock borrows its Ondo twin's). */
+export function logoSymbolOf(address: string, symbol: string): string {
+  return coinbaseStockOf(address)?.ondo ?? symbol;
+}
 
 export const shortAddress = (a: string) => (a.length > 12 ? `${a.slice(0, 6)}…${a.slice(-4)}` : a);
 
@@ -47,6 +81,8 @@ export const shortAddress = (a: string) => (a.length > 12 ? `${a.slice(0, 6)}…
 export function describeQuoteAsset(address: string): Pick<QuoteAsset, "symbol" | "name" | "kind"> {
   const crypto = CRYPTO.get(address.toLowerCase());
   if (crypto) return { ...crypto, kind: "crypto" };
+  const cb = coinbaseStockOf(address);
+  if (cb) return { symbol: cb.symbol, name: cb.name, kind: "stock" };
   const ondo = ondoSymbolOf(address);
   if (ondo) return { symbol: ondo, name: ondoName(ondo), kind: ONDO_KIND[ONDO_TOKENS[ondo].kind] };
   const short = shortAddress(address);
@@ -75,7 +111,7 @@ export function quoteAssetsFromRows(rows: readonly QuoteAssetRow[], logo: (symbo
       ...d,
       address,
       decimals: r.decimals ?? 18,
-      logo: logo(d.symbol),
+      logo: logo(logoSymbolOf(address, d.symbol)),
       launchable: { ok: true },
     });
   }

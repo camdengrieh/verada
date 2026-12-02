@@ -3,7 +3,7 @@ import { swarmGatewayUrl } from "@varada/sdk";
 import { curatorRegistryAbi } from "@varada/sdk/abis";
 import type { Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { createPublicClient, fallback, http, isAddressEqual, recoverMessageAddress, type Address, type Hex } from "viem";
+import { createPublicClient, fallback, http, isAddressEqual, recoverMessageAddress, type Address, type Chain, type Hex } from "viem";
 import { mainnet } from "viem/chains";
 import { SwarmError, type SwarmClient } from "./swarm.js";
 
@@ -13,8 +13,9 @@ export interface CuratorChain {
   agentOf(categoryBit: number): Promise<{ signer: Address; active: boolean } | null>;
 }
 
-export function viemCuratorChain(rpcUrls: string[], registry: Address): CuratorChain {
-  const client = createPublicClient({ chain: mainnet, transport: fallback(rpcUrls.map((u) => http(u))) });
+/** `chain`: where the registry lives (the keeper's chain; Ethereum mainnet by default). */
+export function viemCuratorChain(rpcUrls: string[], registry: Address, chain: Chain = mainnet): CuratorChain {
+  const client = createPublicClient({ chain, transport: fallback(rpcUrls.map((u) => http(u))) });
   return {
     async agentOf(categoryBit) {
       const registered = await client.readContract({ address: registry, abi: curatorRegistryAbi, functionName: "isRegistered", args: [categoryBit] });

@@ -194,7 +194,14 @@ export function stageLabel(stage: DonationStage, charity: string): string {
 const when = (until: bigint | undefined, format: (s: number) => string) => (until === undefined ? "later" : format(Number(until)));
 
 /** Why the card waits, in plain words. `format` renders a timestamp in seconds. */
-export function waitText(step: DonationStep, format: (seconds: number) => string): string | null {
+export function waitText(step: DonationStep, format: (seconds: number) => string, scheme: "zama" | "noir" = "zama"): string | null {
+  if (step.type === "decrypt" && scheme === "noir") {
+    return (
+      "Waiting for the tally. The votes are encrypted to the platform keeper's key; the keeper counts them inside a " +
+      "zero-knowledge proof and posts the totals, which the contract checks. This page cannot do that step (it needs the " +
+      "key). Once the tally is on chain, the next step is open to anyone."
+    );
+  }
   if (step.type === "decrypt") {
     return (
       "Waiting for the tally to be decrypted. The votes are encrypted; the platform keeper asks Zama to decrypt the totals " +
@@ -207,7 +214,9 @@ export function waitText(step: DonationStep, format: (seconds: number) => string
     case "epoch-not-ended":
       return `This epoch is still running. It ends at ${when(step.until, format)}.`;
     case "tally-decryption":
-      return "Waiting for the tally to be decrypted. The platform keeper relays it from Zama; this page cannot.";
+      return scheme === "noir"
+        ? "Waiting for the tally. The platform keeper proves and posts it; this page cannot."
+        : "Waiting for the tally to be decrypted. The platform keeper relays it from Zama; this page cannot.";
     case "tally-other-scheme":
       return `This epoch's votes were cast on a voting contract the platform does not decrypt. From ${when(step.until, format)} the epoch can be finalized on the default charity.`;
     case "fees-pending":

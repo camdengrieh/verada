@@ -574,7 +574,9 @@ export const tokenFocus = onchainTable("token_focus", (t) => ({
 
 /**
  * A poll on the voting scheme. `scope` is the epoch for the epoch governor and the proposal id
- * for the takeover governor. `counts` holds the verified per-option totals once final.
+ * for the takeover governor. `counts` holds the verified per-option totals once final; an
+ * outcome-only poll (`OutcomeRequested`) reveals only `winner` (255 = no winner) instead.
+ * `processed` is the Noir scheme's tally cursor (`TallyBatchSubmitted`); it stays 0 on Zama.
  */
 export const poll = onchainTable(
   "poll",
@@ -592,6 +594,11 @@ export const poll = onchainTable(
     openedAt: t.bigint().notNull(),
     closedAt: t.bigint(),
     finalAt: t.bigint(),
+    outcomeOnly: t.boolean().notNull().default(false),
+    /** Minimum ballot weight of an outcome poll (`OutcomeRequested`). */
+    minWeight: t.bigint(),
+    winner: t.integer(),
+    processed: t.integer().notNull().default(0),
   }),
   (table) => ({
     pk: primaryKey({ columns: [table.governor, table.token, table.scope] }),
@@ -599,7 +606,12 @@ export const poll = onchainTable(
   }),
 );
 
-/** A ballot recorded by the scheme. The voter and weight are public; the choice is not. */
+/**
+ * A ballot recorded by the scheme. The voter and weight are public; the choice is not. On the
+ * Noir scheme the ciphertext is public too (`BallotCiphertext`, emitted right after `BallotCast`):
+ * `ballotIndex` is its position in the poll's ballot chain and `ex`, `ey`, `c` the encrypted
+ * choice, which is what the keeper needs to prove the tally. They stay null on Zama.
+ */
 export const ballot = onchainTable(
   "ballot",
   (t) => ({
@@ -612,11 +624,22 @@ export const ballot = onchainTable(
     weight: t.bigint().notNull(),
     castAt: t.bigint().notNull(),
     txHash: t.hex().notNull(),
+    ballotIndex: t.integer(),
+    ex: t.bigint(),
+    ey: t.bigint(),
+    c: t.bigint(),
   }),
   (table) => ({
     pollIdx: index().on(table.governor, table.token, table.scope),
+    orderIdx: index().on(table.governor, table.token, table.scope, table.ballotIndex),
   }),
 );
+
+/** Noir `BallotCast` log position (`<txHash>:<logIndex>`) to its ballot, to join `BallotCiphertext`. */
+export const ballotLog = onchainTable("ballot_log", (t) => ({
+  id: t.text().primaryKey(),
+  ballotRef: t.hex().notNull(),
+}));
 
 /**
  * A community takeover proposal. `executionDeadline` comes from `getProposal` at the proposal
@@ -1003,7 +1026,7 @@ export const holderDay = onchainTable(
 );
 
 /**
- * Pool side of a token, resolved on its first trade: the quote asset (`VaradaFactory.quoteAssetOf`)
+ * Pool side of a token, written at launch (or on its first trade): the quote asset (`VaradaFactory.quoteAssetOf`)
  * and whether the token sorts as currency0 of the v4 pool.
  */
 export const tokenMarket = onchainTable("token_market", (t) => ({
@@ -1011,6 +1034,8 @@ export const tokenMarket = onchainTable("token_market", (t) => ({
   pool: t.hex().notNull(),
   quote: t.hex().notNull(),
   tokenIsCurrency0: t.boolean().notNull(),
+  /** Pool price at launch (the PoolManager `Initialize` in the launch transaction); priced before the first trade. */
+  launchSqrtPriceX96: t.bigint(),
 }));
 
 /**

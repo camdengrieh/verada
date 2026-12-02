@@ -1,4 +1,5 @@
-import { EXTERNAL_ADDRESSES, THIN_DEPTH_USD, type DonationAsset } from "@varada/sdk";
+import { THIN_DEPTH_USD, type DonationAsset } from "@varada/sdk";
+import { appExternal } from "./app-chain";
 
 /** Plain-language names of the two choices, for the wizard, the review and the token page. */
 export const DONATION_ASSET_LABEL: Record<DonationAsset, string> = { usdc: "USDC", eth: "ETH" };
@@ -19,8 +20,8 @@ const usd = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`;
  */
 export function donationAssetHint(quoteAddress: string, depths: { usdcDepthUsd?: number | null; ethDepthUsd?: number | null } = {}): DonationAssetHint {
   const q = quoteAddress.toLowerCase();
-  if (q === EXTERNAL_ADDRESSES.weth.toLowerCase()) return { suggest: "eth", text: "Your pair is WETH, so fees reach ETH with no conversion. Choosing USDC adds a WETH to USDC swap on every collection." };
-  if (q === EXTERNAL_ADDRESSES.usdc.toLowerCase()) return { suggest: "usdc", text: "Your pair is USDC, so fees reach USDC with no conversion. Choosing ETH adds a USDC to WETH swap on every collection." };
+  if (q === appExternal().weth.toLowerCase()) return { suggest: "eth", text: "Your pair is WETH, so fees reach ETH with no conversion. Choosing USDC adds a WETH to USDC swap on every collection." };
+  if (q === appExternal().usdc.toLowerCase()) return { suggest: "usdc", text: "Your pair is USDC, so fees reach USDC with no conversion. Choosing ETH adds a USDC to WETH swap on every collection." };
   const u = depths.usdcDepthUsd ?? null;
   const e = depths.ethDepthUsd ?? null;
   if (u !== null && e !== null) {

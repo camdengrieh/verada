@@ -20,6 +20,8 @@
   },
   "dependencies": {
     "@anon-rpc/browser-harness": "0.4.0",
+    "@aztec/bb.js": "5.0.0-nightly.20260324",
+    "@noir-lang/noir_js": "1.0.0-beta.20",
     "@tailwindcss/postcss": "4.3.2",
     "@tanstack/react-query": "^5",
     "@varada/endaoment-client": "workspace:*",

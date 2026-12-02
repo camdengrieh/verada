@@ -2,7 +2,7 @@ import { buildReport, pickProof, type BuiltRegion } from "@varada/curator";
 import { BUCKET_COUNT, bucketId, categoryMaskOf, causeIdOfOrg, curatedQuotas, drawIndex, planBallot, planRotation, regionMaskOf } from "@varada/sdk";
 import type { Address, Hex } from "viem";
 import { describe, expect, it } from "vitest";
-import { Backoff } from "../src/keeper/backoff.js";
+import { Backoff, defaultBackoffMaxMs } from "../src/keeper/backoff.js";
 import {
   CatalogMismatch,
   createBallotPreparer,
@@ -391,5 +391,27 @@ describe("backoff cap", () => {
     now = 5_000;
     expect(b.blocked("k")).toBe(false);
     expect(b.fail("k", 1_000)).toBe(0);
+  });
+
+  it("defaults the cap to five run intervals, 10 minutes to 6 hours", () => {
+    expect(defaultBackoffMaxMs(120_000)).toBe(600_000);
+    expect(defaultBackoffMaxMs(30_000)).toBe(600_000);
+    expect(defaultBackoffMaxMs(300_000)).toBe(1_500_000);
+    expect(defaultBackoffMaxMs(3_600_000)).toBe(5 * 3_600_000);
+    expect(defaultBackoffMaxMs(86_400_000)).toBe(6 * 3_600_000);
+    expect(new Backoff().maxDelayMs).toBe(6 * 3_600_000);
+  });
+
+  it("keeps a Base keeper's retries well inside tallyGrace (120 s interval, 2 h grace)", () => {
+    let now = 0;
+    const b = new Backoff({ baseMs: 120_000, maxMs: defaultBackoffMaxMs(120_000), now: () => now });
+    let retries = 0;
+    // Six transient failures used to reach 6 h waits; now every wait is at most 10 minutes.
+    while (now < 7_200_000) {
+      now += b.fail("poll");
+      retries++;
+    }
+    expect(retries).toBeGreaterThanOrEqual(12);
+    expect(b.fail("poll")).toBe(600_000);
   });
 });

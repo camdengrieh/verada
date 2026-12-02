@@ -1,5 +1,5 @@
 import { getAddress, type Address } from "viem";
-import { EXTERNAL_ADDRESSES } from "../addresses.js";
+import { EXTERNAL_ADDRESSES, externalAddressesOf, type ExternalAddresses } from "../addresses.js";
 import { PLATFORM_SHARE_BPS } from "../feeMath.js";
 import { NATIVE_CURRENCY, type SwapAsset, type SwapEnvironment } from "./types.js";
 
@@ -67,19 +67,29 @@ export const ONDO_FEE_TIERS: readonly { fee: number; tickSpacing: number }[] = [
   { fee: 49_950, tickSpacing: 500 },
 ];
 
-export const DEFAULT_ENVIRONMENT: SwapEnvironment = {
-  weth: EXTERNAL_ADDRESSES.weth,
-  usdc: EXTERNAL_ADDRESSES.usdc,
-  permit2: EXTERNAL_ADDRESSES.permit2,
-  poolManager: EXTERNAL_ADDRESSES.poolManager,
-  stateView: EXTERNAL_ADDRESSES.stateView,
-  quoter: EXTERNAL_ADDRESSES.quoter,
-  universalRouter: EXTERNAL_ADDRESSES.universalRouter,
-  v3Factory: EXTERNAL_ADDRESSES.uniswapV3Factory,
-  v3Quoter: EXTERNAL_ADDRESSES.uniswapV3QuoterV2,
-  v2Factory: EXTERNAL_ADDRESSES.uniswapV2Factory,
-  v2Router: EXTERNAL_ADDRESSES.uniswapV2Router02,
-};
+function swapEnvironmentFrom(a: ExternalAddresses): SwapEnvironment {
+  return {
+    weth: a.weth,
+    usdc: a.usdc,
+    permit2: a.permit2,
+    poolManager: a.poolManager,
+    stateView: a.stateView,
+    quoter: a.quoter,
+    universalRouter: a.universalRouter,
+    v3Factory: a.uniswapV3Factory,
+    v3Quoter: a.uniswapV3QuoterV2,
+    v2Factory: a.uniswapV2Factory,
+    v2Router: a.uniswapV2Router02,
+  };
+}
+
+/** Ethereum mainnet swap environment (the default of every swap helper). */
+export const DEFAULT_ENVIRONMENT: SwapEnvironment = swapEnvironmentFrom(EXTERNAL_ADDRESSES);
+
+/** Swap environment of a supported chain (1 or 8453). */
+export function swapEnvironmentOf(chainId: number): SwapEnvironment {
+  return swapEnvironmentFrom(externalAddressesOf(chainId));
+}
 
 /** Uniswap v3 fee tiers searched (hundredths of a basis point). */
 export const V3_FEE_TIERS: readonly number[] = [100, 500, 3000, 10_000];

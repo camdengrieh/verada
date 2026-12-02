@@ -17,6 +17,9 @@ export async function uploadDirectory(o: UploadOpts): Promise<string> {
     indexDocument: o.indexDocument,
     errorDocument: o.errorDocument,
     pin: o.pin,
+    // Push while uploading: a deferred upload returns before the chunks reach the network, and a
+    // feed moved to it then serves 404 until the node's push queue drains.
+    deferred: false,
   });
   return res.reference.toHex();
 }

@@ -48,6 +48,8 @@ export interface MarketInfo {
   quote: Hex;
   quoteDecimals: number | null;
   tokenIsCurrency0: boolean;
+  /** Pool price at launch; prices the token before its first trade. */
+  launchSqrtPriceX96?: bigint | null;
 }
 
 /**
@@ -68,7 +70,7 @@ export interface BucketRow {
 }
 
 export interface MarketRepo {
-  /** Quote side of the pool; null before the token's first trade. */
+  /** Quote side of the pool; null until the launch (or first trade) resolved it. */
   market(token: Hex): Promise<MarketInfo | null>;
   /** Newest first, keyset by (timestamp, id). */
   trades(token: Hex, q: { before?: { t: bigint; k: string }; side?: "buy" | "sell"; limit: number }): Promise<TradeRow[]>;

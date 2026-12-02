@@ -1,4 +1,5 @@
 import { donationAssetOrDefault, type DonationAsset } from "@varada/sdk";
+import { BALLOT_STATES, type BallotState } from "./ballot-state";
 import type { AppConfig } from "./config";
 import { chainTokens } from "./chain-reads";
 import type { DataDeps } from "./data";
@@ -52,6 +53,22 @@ export interface DiscoverToken {
   mode: DiscoverMode;
   /** Null when the list came from the plain token route (no market data). */
   market: DiscoverMarket | null;
+  /** The current epoch's ballot of a weekly token; null for live tokens, older indexers or the plain list. */
+  ballot?: DiscoverBallot | null;
+}
+
+export interface DiscoverBallot {
+  epoch: number;
+  state: BallotState;
+  votingOpensAt: number | null;
+  endsAt: number | null;
+}
+
+export function toDiscoverBallot(v: unknown): DiscoverBallot | null {
+  if (!isRecord(v) || typeof v.state !== "string" || !(BALLOT_STATES as readonly string[]).includes(v.state)) return null;
+  const epoch = int(v.epoch);
+  if (epoch === null) return null;
+  return { epoch, state: v.state as BallotState, votingOpensAt: int(v.votingOpensAt), endsAt: int(v.endsAt) };
 }
 
 export interface DiscoverQuery {
@@ -122,6 +139,7 @@ export function toDiscoverToken(v: unknown): DiscoverToken | null {
     donationAsset: donationAssetOrDefault(v.donationAsset),
     mode,
     market: toDiscoverMarket(v.market),
+    ballot: mode.kind === "weekly" ? toDiscoverBallot(v.ballot) : null,
   };
 }
 
@@ -140,6 +158,7 @@ export function basicDiscoverToken(t: TokenSummary): DiscoverToken {
     donationAsset: t.donationAsset ?? "usdc",
     mode: { kind: "weekly" },
     market: null,
+    ballot: null,
   };
 }
 

@@ -17,6 +17,8 @@ bodies, file names, IPs or addresses (see `docs/PRIVACY.md`).
 | POST | `/agents/reports` | `application/json` `{ report }` (other fields are ignored), header `x-curator-signature` | `201 { reference, reportRef: "0x<ref>", reportHash, url, regions: [{ region, picksRoot, count, weight }] }` (see "Curator reports") |
 | GET | `/x402/supported` | | the facilitator's supported kinds. Only with the facilitator on (see "x402 facilitator") |
 | POST | `/x402/verify`, `/x402/settle` | `application/json` `{ x402Version, paymentPayload, paymentRequirements }` | x402 verify / settle responses |
+| GET | `/api/zama-relayer/v2/keyurl` | | Zama relayer passthrough (see "Zama relayer proxy") |
+| POST, GET | `/api/zama-relayer/{v2/input-proof,v2/user-decrypt,v3/user-decrypt}`, `.../<jobId>` | `application/json` (POST) | Zama relayer passthrough: status, body and `Retry-After` as the relayer sent them |
 
 Logo rules: the type is detected from magic bytes only (PNG `89 50 4E 47 0D 0A 1A 0A`, JPEG
 `FF D8 FF`, WebP `RIFF....WEBP`). The client's declared type and file name are ignored. SVG and
@@ -40,6 +42,26 @@ Uploads call `POST {BEE_GATEWAY_URL}/bzz?name=<file>` with `Authorization: <BEE_
 (sent as is: swarm-gateway compares the header to its `AUTH_SECRET` exactly, so do not add `Bearer `
 unless the gateway's secret includes it), `Content-Type`, `swarm-postage-batch-id`, `swarm-pin: true`,
 `swarm-deferred-upload: false`. Encrypted (128-hex) references are refused.
+
+## Zama relayer proxy
+
+Zama's mainnet relayer requires an API key (`x-api-key`), which the static site cannot hold. The web
+app points `@zama-fhe/sdk` at `<publisher>/api/zama-relayer` (its `relayerUrl`; the SDK appends
+`v2/...`) and this route (code: `src/zama-relayer.ts`) forwards to `ZAMA_RELAYER_URL` (default
+`https://relayer.mainnet.zama.org`) with `ZAMA_RELAYER_API_KEY` added server side. Only what the
+browser SDK calls is forwarded: `GET v2/keyurl`, `POST v2/input-proof` and `GET v2/input-proof/<jobId>`
+(encrypted ballots), and `v2/user-decrypt` / `v3/user-decrypt` with their job polling. Public and
+delegated decryption are not proxied (`404`), nor is anything else.
+
+Only `Content-Type`, `Accept` and the SDK's `zama-sdk-*` headers go upstream: the relayer sees the
+publisher's address, not the voter's IP. Upstream status and body pass through unchanged. Errors made
+here use the relayer's own shape `{ status: "failed", requestId: "", error: { label, message } }`, so
+the SDK surfaces the message: `503 relayer_not_configured` without an API key, `429 rate_limited`
+(`Retry-After`; own per-IP bucket `ZAMA_PROXY_RATE_LIMIT_*`, since the SDK polls jobs),
+`413 payload_too_large` over `ZAMA_PROXY_MAX_BODY_BYTES`, `415`, `502 relayer_unreachable`. The key is
+never logged; a `401`/`403` from the relayer logs one error line ("rejected the proxy's API key").
+The FHE public key and CRS that `v2/keyurl` lists are public object-store files the browser downloads
+directly, without the key.
 
 ## Curator reports
 
@@ -101,7 +123,7 @@ address to the upload, and the form should leave it out unless the creator asks 
 | `SWARM_BATCH_ID` | none | secret, 64-hex postage batch id (`0x` optional) |
 | `PUBLIC_GATEWAY_URL` | none | gateway browsers read from, e.g. `https://gw.varada.xyz` |
 | `INDEXER_URL` | none | public indexer API, read by `arkiv-mirror` |
-| `CHAIN_ID` | `1` | Ethereum chain id of the mirrored records |
+| `CHAIN_ID` | `1` | chain of the keeper and of the mirrored records: `1` (Ethereum, Zama) or `8453` (Base, Noir). See "Base and the Noir tally prover" |
 | `ARKIV_ENABLED` | `false` | turn on the Arkiv jobs |
 | `ARKIV_DRY_RUN` | `false` | plan and log Arkiv writes without sending them |
 | `ARKIV_CHAIN` | `rabdi` | `rabdi` (testnet) or `localhost` |
@@ -119,7 +141,25 @@ address to the upload, and the form should leave it out unless the creator asks 
 | `KEEPER_DRY_RUN` | `false` | estimate and log keeper transactions; never decrypt or send |
 | `KEEPER_PRIVATE_KEY` | none | secret, keeper signer (0x + 32 bytes); needs ETH for gas only |
 | `ETH_RPC_URL` | none | secret, Ethereum RPC URL or comma list (viem fallback, JSON-RPC batching). Must serve `eth_getLogs` for at least the last `KEEPER_LOOKBACK_EPOCHS` epochs (a full node with logs, not a pruned or free public endpoint) unless `INDEXER_URL` is set; see "Tally keeper" |
-| `EPOCH_GOVERNOR_ADDRESS`, `VOTING_SCHEME_ADDRESS`, `TAKEOVER_GOVERNOR_ADDRESS` | none | required by the keeper; the scheme is the `ZamaVotingScheme` it decrypts for |
+| `BASE_RPC_URL` | none | secret, Base RPC URL(s) of the keeper with `CHAIN_ID=8453` (falls back to `ETH_RPC_URL`). Same `eth_getLogs` needs as `ETH_RPC_URL`, plus the Noir ballot logs (see below) |
+| `KEEPER_RPC_URL` | none | secret, keeper RPC on any chain; overrides `ETH_RPC_URL` / `BASE_RPC_URL` for the keeper (the x402 facilitator always uses `ETH_RPC_URL`). The keeper checks the RPC's chain id equals `CHAIN_ID` before its first run |
+| `KEEPER_DEPLOYMENT_DEFAULTS` | on for `8453`, off for `1` | fill unset contract addresses (governors, scheme, vaults, factory and deploy block, consolidator, quote registry, live hook and vault, curator registry) from the SDK's bundled deployment record of `CHAIN_ID`. Ethereum keeps reading only what it is given |
+| `VOTING_SCHEME_KIND` | deployment record | `zama` or `noir`; which tally path the keeper runs (Ethereum record: Zama; Base record: Noir) |
+| `NOIR_DECRYPTOR_KEY` | none | secret (Secrets Manager field `noirDecryptorKey`), the Noir decryptor key: bare scalars (comma-separated) or JSON; required by a Noir keeper. Formats below |
+| `NOIR_DECRYPTOR_KEY_FILE` | none | development only: a file holding the same value (`NOIR_DECRYPTOR_KEY` wins) |
+| `BB_PATH` | `$BB`, else `bb` | native Barretenberg; the image installs the pinned one at `/usr/local/bin/bb` and sets `BB`. It runs with a minimal environment (`PATH`, `HOME` for its `~/.bb-crs` cache, temp dirs, locale, proxies, `HARDWARE_CONCURRENCY`: `BB_ENV_KEYS` in `src/keeper/noir.ts`), never the keeper's secrets |
+| `NOIR_TALLY_CIRCUIT` | SDK's | compiled tally circuit JSON (default `@varada/sdk/noir/circuits/tally.json`) |
+| `NOIR_PROVE_TIMEOUT_SECONDS` | `600` | a `bb` call running longer is killed; the step backs off and is retried |
+| `KEEPER_LOG_FROM_BLOCK` | `FACTORY_DEPLOY_BLOCK` | first block of the keeper's own log scans (Noir ballots, live `FeeTaken`) |
+| `KEEPER_LOG_CHUNK` | `10000` | blocks per `eth_getLogs` request of those scans |
+| `KEEPER_LOG_CONFIRMATIONS` | `5` | the incremental Noir ballot log scan stops this many blocks below the head (0 to 1000; 10 s on Base), so its cache never holds logs that may be reorged out. A poll's refresh still reads to the head, checked against the on-chain chain head |
+| `FEE_CONSOLIDATOR_ADDRESS`, `QUOTE_REGISTRY_ADDRESS` | none (Base: record) | with both set the keeper keeps route pool price references fresh (`syncReference`) |
+| `KEEPER_REFERENCE_SYNC` | `true` | turn the reference sync off |
+| `KEEPER_REFERENCE_MIN_INTERVAL_SECONDS` | `3600` | least time between two syncs of one pool |
+| `KEEPER_REFERENCE_MAX_AGE_SECONDS` | `21600` | a reference that would move is synced at the latest this long after its last move; sooner once one call would make a full (capped) step |
+| `LIVE_HOOK_ADDRESS`, `LIVE_VAULT_ADDRESS` | none (Base: record) | live mode: the keeper retries held live fees (`retryHeld`) and flushes cause credit at or past the token's threshold (`flush`) |
+| `KEEPER_LIVE_UPKEEP` | `true` | turn the live retries and flushes off |
+| `EPOCH_GOVERNOR_ADDRESS`, `VOTING_SCHEME_ADDRESS`, `TAKEOVER_GOVERNOR_ADDRESS` | none (Base: record) | required by the keeper; the scheme is the one it tallies (`ZamaVotingScheme` on Ethereum, `NoirVotingScheme` on Base) |
 | `FEE_VAULT_ADDRESS`, `DONATION_DISTRIBUTOR_ADDRESS` | none | with both set, the keeper also settles (`FeeVault.settle`) and donates (`DonationDistributor.distribute`) every finalized epoch in its lookback (see "Tally keeper", step 4). Unset: finalized epochs are left for anyone to settle and donate (the web app's "Send this epoch's donation" card) |
 | `ROTATION_GOVERNOR_ADDRESS` | none | live mode's `RotationGovernor`: the keeper also drives live tokens' rotation rounds and the governor's period-change proposals (see "Tally keeper", step 2). Unset: both are left alone |
 | `FACTORY_ADDRESS`, `FACTORY_DEPLOY_BLOCK` | none | keeper token discovery fallback (`TokenCreated` logs) when the indexer is down; both needed. `FACTORY_ADDRESS` alone also locates the LP locker for the idle check (without it every epoch is opened) |
@@ -129,8 +169,11 @@ address to the upload, and the form should leave it out unless the creator asks 
 | `KEEPER_IDLE_EPOCHS` | `2` | a token with no fees, ballots, curation-skip request, pin change or launch in epochs `[current - n, current]` and no uncollected LP fees is idle and its current epoch is not opened; `0` opens every epoch |
 | `KEEPER_INDEXER_MAX_LAG_SECONDS` | `600` | when the indexer's last indexed block (Ponder `/status`) is older than this, the idle check is off for the run and every epoch is opened |
 | `KEEPER_INTERVAL_SECONDS` | `300` | keeper run interval (30 to 86400). Recommended `60`-`120` for the 45 minute test cycle (30 min trading, 15 min voting); `300` still works there. See "Epoch schedule" |
+| `KEEPER_BACKOFF_MAX_SECONDS` | 5 intervals, 600 to 21600 | longest wait before a failing step is retried (60 to 21600). The default is five run intervals, at least 10 minutes and at most 6 hours: 10 minutes at Base's 120 s interval, 25 minutes at 300 s. Keep it under a quarter of `tallyGrace` (the keeper warns otherwise), or a few transient failures can push a poll past it. See "Failure handling" |
 | `ZAMA_RELAYER_URL` | chain preset | override of the Zama relayer (`https://relayer.mainnet.zama.org`) |
 | `ZAMA_RELAYER_API_KEY` | none | secret, Zama relayer API key (API-key header). Required on mainnet |
+| `ZAMA_PROXY_MAX_BODY_BYTES` | `1048576` | body cap of the browser relayer proxy (`/api/zama-relayer/*`) |
+| `ZAMA_PROXY_RATE_LIMIT_RPS` / `ZAMA_PROXY_RATE_LIMIT_BURST` | `2` / `60` | per-IP token bucket of the relayer proxy (separate from `RATE_LIMIT_*`) |
 | `CURATOR_REGISTRY_ADDRESS` | none | `CuratorRegistry`; with `ETH_RPC_URL`, enables `POST /agents/reports` |
 | `MAX_REPORT_BYTES` | `524288` (512 KiB) | body limit of `POST /agents/reports` (4 KiB to 4 MiB) |
 | `X402_FACILITATOR_ENABLED` | `false` | mount the mainnet x402 facilitator (see "x402 facilitator") |
@@ -157,7 +200,8 @@ its configuration is present.
   days to the maximum lifetime (about 182 days).
 - `stamp-watch` (`BEE_GATEWAY_URL`, `SWARM_BATCH_ID`): logs `postage batch needs attention` at `warn` when
   `batchTTL` is under 30 days, utilization is over 70% or the batch is unusable. Alarm on that message.
-- `tally-keeper` (`KEEPER_ENABLED`, `KEEPER_PRIVATE_KEY`, `ETH_RPC_URL`, the three governance addresses;
+- `tally-keeper` (`KEEPER_ENABLED`, `KEEPER_PRIVATE_KEY`, the keeper RPC, the three governance addresses,
+  and on Base `NOIR_DECRYPTOR_KEY`;
   `ROTATION_GOVERNOR_ADDRESS` adds live mode; `FEE_VAULT_ADDRESS` with `DONATION_DISTRIBUTOR_ADDRESS`
   adds settling and donating): see below.
 
@@ -310,8 +354,8 @@ distinct schedule when its own settings do not fit it:
   of voting; `KEEPER_INTERVAL_SECONDS=60` to `120` keeps the opening well inside the trading phase
   and the tally (close, decrypt, submit, finalize, settle, distribute, up to four steps per item
   and run) within a few minutes of the epoch's end. The default `300` also works for that cycle
-  (a failed step is retried after at most 5 minutes; the backoff base is the run interval when that
-  is shorter).
+  (a failed step is first retried after at most 5 minutes, the run interval when that is shorter,
+  and never waits more than `KEEPER_BACKOFF_MAX_SECONDS`).
 - `KEEPER_LOOKBACK_EPOCHS` spanning less than 6 hours, or less than `tallyGrace + epochLength` or
   `settleGrace + epochLength`: an epoch leaves the lookback before its fallbacks can apply. At 45
   minutes, 4 epochs are 3 hours; set `KEEPER_LOOKBACK_EPOCHS=8` (6 hours) or more, and keep the
@@ -341,8 +385,13 @@ the account's `pending` and `latest` nonces before its next send and stops the r
 transaction pending`, at `warn`) while they differ, so a step whose receipt timed out is not sent
 again while it can still be mined. Run a single publisher task.
 
-**Failure handling.** A failed step backs its item off in memory: 5 min, doubling to 6 h, reset on
-success; the item is retried on the first run after its backoff ends. One exception is capped: when a
+**Failure handling.** A failed step backs its item off in memory: the run interval (at most 5 min),
+doubling up to `KEEPER_BACKOFF_MAX_SECONDS` (default five run intervals, 10 min to 6 h), reset on
+success; the item is retried on the first run after its backoff ends. On a short cycle the cap
+matters: at Base's 120 s interval, doubling up to 6 h, six failures in a row used to push a poll's
+next retry past the 2 hour `tallyGrace`; with the default 10 minute cap it is retried a dozen times
+inside the grace. The run logs the cap (`backoffMaxSeconds` in `tally keeper ready` and
+`keeper epoch schedule`) and warns when it exceeds a quarter of `tallyGrace`. One exception is capped: when a
 ballot or round has usable on-chain curations whose picks the indexer does not serve
 (`CuratedPicksUnavailable`, `src/keeper/ballot.ts`), the backoff never exceeds 15 minutes
 (`PICKS_RETRY_MAX_MS` in `src/keeper/keeper.ts`), since the picks can be served, or the curation
@@ -402,6 +451,110 @@ pnpm --filter @varada/publisher e2e:zama
 Opening and voting on a poll is out of scope: close it first (`closeEpoch` after the epoch ends, or
 `closeProposal` after `end`). The script prints the handle count, decryption time, the decrypted
 totals, the gas estimate, then the `submitTally` hash, status and `gasUsed`.
+
+## Base and the Noir tally prover
+
+On Base (`CHAIN_ID=8453`) the voting scheme is `NoirVotingScheme`: there is no relayer and no
+public decryption. The keeper holds the decryptor key and proves each closed poll's tally itself
+(design: `docs/design/noir-voting-scheme.md`, section 9.3). Code: `src/keeper/noir.ts`. Ethereum
+(`CHAIN_ID=1`) is unchanged: the Zama path, and only the variables it is given.
+
+**Minimal Base environment.** `CHAIN_ID=8453`, `KEEPER_ENABLED=true`, `KEEPER_PRIVATE_KEY`,
+`BASE_RPC_URL` (or `KEEPER_RPC_URL`), `NOIR_DECRYPTOR_KEY`, `INDEXER_URL` (ballot preparation needs
+the catalogue). Every address and the deploy block come from the bundled Base record
+(`contracts/deployments/8453*.json` through `@varada/sdk`); any `*_ADDRESS` variable overrides it.
+
+**Per closed poll** (epoch, takeover, rotation round, period-change proposal; one step = one batch):
+
+1. Read the poll: `tallyCursor` (pinned key id, ballots, processed, chain in, state in, chain head),
+   `pollId`, `keys(keyId)`, and the packed storage head of the poll for `minCounted`, `minWeight` and
+   `minBallots` (no view exposes them; every decoded field is checked against the views first, so a
+   scheme with another layout fails with `NoirLayoutMismatch` instead of proving wrong inputs).
+2. Rebuild the ballots from `BallotCast` + `BallotCiphertext` logs (one incremental scan of the
+   scheme from `KEEPER_LOG_FROM_BLOCK` up to `KEEPER_LOG_CONFIRMATIONS` blocks below the head, kept
+   in memory) and check them against the chain head; on a mismatch (missing, recent or reorged
+   logs) the poll's logs are read again once from the start, up to the head.
+3. Find the loaded secret whose public key is the poll's pinned key (`NoirKeyUnavailable` if none),
+   decrypt every ballot, split into batches of 32 (`planNoirTally`).
+4. Execute the tally circuit (noir_js) for the next batch and check its outputs equal the plan;
+   prove with native `bb prove -t evm` (UltraHonk ZK, keccak) and check the 47 public inputs equal
+   what the scheme will rebuild. At start `bb --version` must be `5.0.0-nightly.20260324` and the
+   circuit's VK hash the deployed verifier's (`0x294c…cc3e`), or every proving step fails (and the
+   `noir tally prover not ready` error repeats each run).
+5. Submit: `submitBatch(stateOut)` for a full intermediate batch, else `submitTally(abi.encode(uint64[]
+   counts))` or `submitOutcome(abi.encode(winner))`. The keeper re-reads the cursor before the next
+   step, so a long poll advances across steps and runs and a restart resumes from the last checkpoint.
+
+The decrypted plan of a poll is cached between its batches. Failures back off like every other step
+(`op: "prove"` in `keeper step failed`). An epoch with ballots and no final tally falls back to the
+default cause after `tallyGrace` (Base: 2 hours, 45 minute epochs), so the keeper has several runs
+per epoch to prove.
+
+**Dry run** (`KEEPER_DRY_RUN=true`): steps 1-3 run (logs rebuilt and checked, ballots decrypted and
+batched) and `keeper dry run` logs `tx`, `batches`, `remainingBatches`, `ballots` and `keyId`;
+nothing is proven or sent. Use it to confirm the key matches before going live.
+
+**Logs and metrics.** `noir tally batch proven` per batch (`tx`, `batch`, `batches`, `ballots`,
+`batchBallots`, `executeMs`, `proveMs`); the run summary adds `proofs` and `proveMs`. Counts,
+choices and the key are never logged (an outcome poll reveals only its winner, on chain).
+
+**Decryptor key** (`NOIR_DECRYPTOR_KEY`, Secrets Manager `varada/<env>/publisher` field
+`noirDecryptorKey`, value the JSON text). Generate one with
+`node_modules/.bin/tsx scripts/noir-keygen.ts <out.json> 8453` (mode 0600, prints the public key for
+`addKey`). Accepted shapes (`parseNoirDecryptorKeys` in `src/keeper/noir.ts`):
+
+```text
+0x<32-byte scalar>                                       one bare scalar (what noir-key secret-json writes)
+0x<scalar>,0x<scalar>                                    several bare scalars, comma-separated (secret-json --append, rotation overlap)
+"0x<32-byte scalar>"                                     the same scalar as a JSON string
+{"sk": "0x…", "pk": {"x": "0x…", "y": "0x…"}, …}         one key file (noir-key keygen, scripts/noir-keygen.ts)
+{"keys": [{"sk": "0x…", "keyId": 1}, {"sk": "0x…"}]}     several keys as JSON
+[{"sk": "0x…"}, {"sk": "0x…"}]                           the same as a bare array
+```
+
+`sk` may also be named `secretKey`, `secret` or `privateKey`; scalars are hex or decimal strings;
+`pk`/`publicKey` and `keyId` are optional (a given `pk` must equal `sk * G`); other fields are
+ignored. Keys are matched to a poll by public key, not by `keyId`. Keep the old key in the value
+after a rotation until every poll pinned to it is final. `noir-key secret-json --append` reads the
+current value in any of these shapes and writes the scalar list. Parse errors never echo the input.
+
+A value that does not parse does not stop the keeper: it logs `noir decryptor key unusable` (error)
+once at start and `noir tally prover not ready` (error) every run, Noir tally steps fail and back off
+(`op: "prove"`), and every other step (ballot preparation, closing polls, finalizing what needs no
+proof, settle and donate, rotation, upkeep) keeps running. Fix the secret and force a new
+deployment.
+
+**Fee path upkeep** (both chains when configured; on by default on Base):
+
+- *References.* For every route pool of the quote registry (`routeToOf(asset, Usdc | Eth)`), the
+  keeper calls `FeeConsolidator.syncReference` when an `eth_call` of it shows the reference would
+  move: as soon as one call makes a full step (`maxDeviationTicks / 10`), else
+  `KEEPER_REFERENCE_MAX_AGE_SECONDS` after the last move, never twice within
+  `KEEPER_REFERENCE_MIN_INTERVAL_SECONDS` (and daily while the anchor lags). The move is
+  `gap * elapsed / 1 day`, so spacing calls this way closes a large gap in capped steps. A reference left behind a moved market makes every conversion fail its price guard;
+  that once stalled live donations on Ethereum. Pools without a seeded reference are warned about
+  once (`seedReferences` is the owner's).
+- *Live mode.* Buckets `(token, cause)` come from the live hook's `FeeTaken` logs. A bucket with a
+  held fee gets `retryHeld`; one whose vault credit is at or past the token's threshold (any credit at
+  threshold 0) gets `flush`, which also deploys the org.
+
+**Image.** The Dockerfile installs the pinned `bb` from the `@aztec/bb.js@5.0.0-nightly.20260324`
+npm tarball (lockfile sha512, then a per-arch sha256, then `bb --version`), copies the SDK's compiled
+circuits, and sets `BB`. Smoke test (no network, throwaway key, one real proof):
+
+```sh
+docker build --platform linux/amd64 -f services/publisher/Dockerfile -t publisher .
+docker run --rm --entrypoint node_modules/.bin/tsx publisher scripts/noir-smoke.ts
+```
+
+**Base fork rehearsal** (anvil only; the script refuses anything else): a TEST key installed as the
+default (owner impersonated), a weekly token launched and bought, the keeper preparing the ballot,
+SDK-built ballots, then real keeper rounds proving, submitting, finalizing, settling and distributing:
+
+```sh
+anvil --fork-url https://mainnet.base.org --chain-id 8453 --port 8547 &
+FORK_RPC_URL=http://127.0.0.1:8547 node_modules/.bin/tsx scripts/base-fork-e2e.ts
+```
 
 ## Ops notes
 

@@ -1,4 +1,5 @@
 import { toFunctionSelector } from "viem";
+import { appChain } from "./app-chain";
 
 /**
  * Plain-language reasons for failed wallet writes and contract reverts. Matching is on the error's
@@ -124,7 +125,7 @@ export function undecodedRevertSignature(e: unknown): string | undefined {
 export function friendlyTxError(e: unknown): string | null {
   if (!e) return null;
   if (isUserRejection(e)) return "You declined the request in your wallet. Nothing was sent.";
-  if (isWrongChain(e)) return "Your wallet is on a different network. Switch to Ethereum mainnet and try again.";
+  if (isWrongChain(e)) return `Your wallet is on a different network. Switch to ${appChain().name} and try again.`;
   if (isInsufficientFunds(e)) return "Your wallet does not have enough ETH to pay for gas.";
   const revert = revertName(e);
   if (revert && REVERTS[revert]) return REVERTS[revert]!;

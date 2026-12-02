@@ -11,7 +11,9 @@ import { useCallback, useEffect, useId, useState, useSyncExternalStore } from "r
 import { useAccount } from "wagmi";
 import { ConnectionSettingsDialog } from "@/components/connection-settings";
 import { usePrivacyPrefs, usePrivateRpc } from "@/components/providers";
-import { PRIVACY_ROUTES, PRIVACY_SUMMARY, type RouteKind } from "@/lib/privacy-routes";
+import { appVotingScheme } from "@/lib/app-chain";
+import { PRIVACY_SUMMARY, privacyRoutesFor, type RouteKind } from "@/lib/privacy-routes";
+import { WORKER_READS } from "@/lib/private-rpc";
 
 /** Dispatch to open the full privacy dialog from anywhere (the header menu listens). */
 export const PRIVACY_DETAILS_EVENT = "varada:privacy-details";
@@ -59,6 +61,11 @@ export function PrivacyStatus({ onDetails, onSettings }: { onDetails?: () => voi
     () => rpc.directPublicAllowed,
     () => false,
   );
+  const indexerDirect = useSyncExternalStore(
+    (l) => rpc.subscribe(l),
+    () => rpc.indexerDirectFallback,
+    () => false,
+  );
 
   useEffect(() => {
     if (!rpc.directMode && (isConnected || prefs.routeIndexer)) void rpc.start().catch(() => {});
@@ -69,9 +76,14 @@ export function PrivacyStatus({ onDetails, onSettings }: { onDetails?: () => voi
   switch (status.state) {
     case "ready":
       text = rpc.network.anonymizes ? `Private RPC on: chain reads go through ${net}` : `RPC through ${net}: NOT anonymized`;
+      if (status.detail) text += `. ${status.detail}.`;
       break;
     case "failed":
-      text = `Private RPC unavailable (${status.message}). Account data will not load until it reconnects.`;
+      // worker-reads: the worker started but its requests are not completing; the message names the network.
+      text =
+        status.code === WORKER_READS
+          ? `Private RPC unavailable. ${status.message}.${status.detail ? ` ${status.detail}…` : ""} Account data will not load until it recovers.`
+          : `Private RPC unavailable (${status.message}). Account data will not load until it reconnects.`;
       break;
     case "direct":
       text = "Direct to your RPC: chain reads, account data included, go straight to your own endpoint. Not private.";
@@ -107,6 +119,11 @@ export function PrivacyStatus({ onDetails, onSettings }: { onDetails?: () => voi
       {direct && !rpc.directMode && (
         <p role="note" className="m-0 rounded-md bg-ochre-tint px-3 py-2 text-ochre-ink">
           Public data is loading directly for this visit. Account data still only loads privately.
+        </p>
+      )}
+      {prefs.routeIndexer && indexerDirect && !rpc.directMode && (
+        <p role="note" className="m-0 rounded-md bg-ochre-tint px-3 py-2 text-ochre-ink">
+          Varada API requests are loading directly while {net} is unavailable. Varada sees your IP for these; they never carry a wallet address.
         </p>
       )}
       {!rpc.directMode && (
@@ -155,7 +172,7 @@ export function PrivacyDetails({ network }: { network: string }) {
     <div className="grid grid-cols-1 gap-4 text-sm">
       <p className="m-0 text-ink-soft">{PRIVACY_SUMMARY.replace("{network}", network)}</p>
       <ul aria-label="Where each request goes" className="m-0 grid grid-cols-1 list-none gap-3 p-0">
-        {PRIVACY_ROUTES.map((r) => {
+        {privacyRoutesFor(appVotingScheme()).map((r) => {
           const badge = KIND_BADGE[r.kind];
           return (
             <li key={r.id} className="grid grid-cols-1 gap-1 rounded-2xl border border-line bg-card p-3.5">
@@ -268,7 +285,10 @@ export function PrivacyMenu() {
               <strong className="text-ink">Your vote stays secret.</strong> The choice is encrypted in your browser. Only the totals are ever decrypted, after voting ends.
             </li>
             <li>
-              <strong className="text-ink">A few things go direct.</strong> Encrypting a ballot asks Zama&apos;s relayer for a proof, and your wallet sends transactions through its own RPC.
+              <strong className="text-ink">A few things go direct.</strong>{" "}
+              {appVotingScheme() === "noir"
+                ? "Your wallet sends transactions through its own RPC. Ballots need no relayer: they are built in your browser."
+                : "Encrypting a ballot asks Zama's relayer for a proof, and your wallet sends transactions through its own RPC."}
             </li>
           </ul>
           <DialogFooter>

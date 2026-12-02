@@ -9,6 +9,7 @@ import { buildTradeTransaction, mapSwapError, planExecution, SwapError, type Sig
 import { formatDisplay } from "@/lib/swap/amounts";
 import { waitForReceipt } from "./use-receipt";
 import { useSwapClients } from "./use-swap-clients";
+import { txUrl } from "@/lib/explorer";
 
 export type SwapStepId = "reset" | "approve" | "permit" | "swap";
 export type SwapStepStatus = "pending" | "active" | "done" | "skipped" | "error";
@@ -43,7 +44,7 @@ const GAS_MARGIN_DEN = 100n;
 
 const INITIAL: UseSwapState = { phase: "idle", steps: [], hash: null, receipt: null, error: null, busy: false };
 
-const explorerTx = (hash: Hex) => `https://etherscan.io/tx/${hash}`;
+
 
 /** A mined-but-reverted transaction as a typed error: the decoded revert reason when the replay gave one, else a plain note carrying the hash. */
 function revertedError(fallback: string, hash: Hex, revertError: unknown): SwapError {
@@ -63,8 +64,12 @@ function revertedError(fallback: string, hash: Hex, revertError: unknown): SwapE
  */
 export function useSwap() {
   const config = useConfig();
-  const { address, chainId } = useAccount();
-  const publicClient = usePublicClient({ chainId: chainId ?? 1 });
+  const { address, chainId: walletChainId } = useAccount();
+  // The app's one configured chain (Ethereum or Base): every read, signature and send is pinned to
+  // it, so a wallet on another network is asked to switch instead of trading there.
+  const chainId = (config.chains as readonly { id: number }[] | undefined)?.[0]?.id ?? walletChainId ?? 1;
+  const explorerTx = (hash: Hex) => txUrl(chainId, hash);
+  const publicClient = usePublicClient({ chainId });
   const clients = useSwapClients();
   const { sendTransactionAsync } = useSendTransaction();
   const { signTypedDataAsync } = useSignTypedData();
@@ -90,7 +95,7 @@ export function useSwap() {
         if (quote.blockers.length > 0) throw new SwapError(quote.blockers[0]!, quote.compliance.blockers.find((b) => b.reason === quote.blockers[0])?.message);
         setState({ ...INITIAL, phase: "planning", busy: true });
 
-        const plan = await planExecution(clients.accountClient, quote, { account: address, chainId: chainId ?? 1 });
+        const plan = await planExecution(clients.accountClient, quote, { account: address, chainId });
         const steps: SwapStep[] = [];
         if (plan.resetTx) steps.push({ id: "reset", label: `Reset ${quote.payAsset.symbol} approval`, status: "pending" });
         if (plan.approveTx) steps.push({ id: "approve", label: `Approve ${quote.payAsset.symbol}`, status: "pending" });
@@ -99,7 +104,7 @@ export function useSwap() {
         setState((s) => ({ ...s, steps, phase: "awaiting-wallet" }));
 
         const sendAndWait = async (tx: { to: `0x${string}`; data: Hex }) => {
-          const hash = await sendTransactionAsync({ to: tx.to, data: tx.data });
+          const hash = await sendTransactionAsync({ to: tx.to, data: tx.data, chainId });
           setState((s) => ({ ...s, phase: "confirming" }));
           const { receipt: r, revertError } = await waitForReceipt(publicClient, hash);
           setState((s) => ({ ...s, phase: "awaiting-wallet" }));
@@ -138,14 +143,14 @@ export function useSwap() {
         // Simulating first turns a doomed swap into a typed error before the wallet is opened.
         let gas: bigint;
         try {
-          gas = await estimateGas(config, { account: address, to: tx.to, data: tx.data, value: tx.value });
+          gas = await estimateGas(config, { account: address, to: tx.to, data: tx.data, value: tx.value, chainId });
         } catch (e) {
           throw mapSwapError(e);
         }
         gas = (gas * GAS_MARGIN_NUM) / GAS_MARGIN_DEN;
         const spend = `${formatDisplay(quote.amountIn, quote.payAsset.decimals)} ${quote.payAsset.symbol}`;
         const get = `${formatDisplay(quote.amountOut, quote.receiveAsset.decimals)} ${quote.receiveAsset.symbol}`;
-        const hash = await sendTransactionAsync({ to: tx.to, data: tx.data, value: tx.value, gas });
+        const hash = await sendTransactionAsync({ to: tx.to, data: tx.data, value: tx.value, gas, chainId });
         setState((s) => ({ ...s, hash, phase: "confirming" }));
         toastId = txToast.pending({ kind: "swap", description: `${spend} for ${get}`, explorerHref: explorerTx(hash) });
 

@@ -15,13 +15,6 @@ import { normalize, packetToBytes } from "viem/ens";
  */
 export const SWARM_CONTENTHASH_PREFIX = "0xe40101fa011b20" as const;
 
-/**
- * ENSv1 registry (mainnet). Kept for names that still live on the v1 registry; new
- * `.eth` names are registered on ENSv2 and resolved through the Universal Resolver below.
- * @deprecated use {@link ENS_V2} and {@link lookupResolver}.
- */
-export const ENS_REGISTRY = "0x00000000000C2E074eC69A0dFb2997BA6C7d2e1e" as const;
-
 /** ENSv2 mainnet contracts (docs.ens.domains/learn/deployments; same values as `@varada/sdk`). */
 export const ENS_V2 = {
   ethRegistry: "0xf60aba43e1f7f3dab1186ff03b561401c9df85e2" as Hex,

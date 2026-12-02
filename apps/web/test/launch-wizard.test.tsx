@@ -5,9 +5,13 @@ import { causeNameOf, FocusStep } from "@/components/launch/focus-step";
 import { IdentityStep, LabelStatusLine } from "@/components/launch/identity-step";
 import { LaunchSuccess } from "@/components/launch/launch-success";
 import { ModeStep } from "@/components/launch/mode-step";
+import { PairStep } from "@/components/launch/pair-step";
+import { ReviewStep } from "@/components/launch/review-step";
 import type { StepProps } from "@/components/launch/types";
 import { initialWizardState, type WizardState } from "@/lib/launch-steps";
 import type { LaunchInput } from "@/lib/launch";
+import type { AppQuoteAsset } from "@/lib/quote-assets";
+import type { Address } from "viem";
 
 // Radix slider measures its thumbs with ResizeObserver, which jsdom lacks.
 globalThis.ResizeObserver ??= class {
@@ -20,6 +24,8 @@ vi.mock("@/components/providers", () => ({
   useAppConfig: () => ({ ensParentName: "varada.eth", publisherUrl: undefined }),
   useDeps: () => ({}),
 }));
+vi.mock("@/hooks/use-usd-quotes", () => ({ useUsdQuotes: () => ({ quotes: new Map(), loading: false, quoteFor: () => undefined }) }));
+vi.mock("@/components/connect-button", () => ({ ConnectButton: () => null }));
 vi.mock("@varada/ui/components/motion/confetti", () => ({ useConfetti: () => ({ fire: vi.fn(), reduced: false }) }));
 
 function props(state: WizardState, setInput = vi.fn<(c: Partial<LaunchInput>) => void>()): StepProps {
@@ -165,5 +171,65 @@ describe("LaunchSuccess", () => {
     render(<LaunchSuccess name="Paws" symbol="PAWS" label="paws" token={null} live onAgain={() => {}} rotation="12h" />);
     expect(screen.queryByRole("link", { name: "Open the token page" })).toBeNull();
     expect(screen.getByText(/could not be read from the receipt/)).toBeInTheDocument();
+  });
+});
+
+describe("PairStep starting market cap", () => {
+  const weth: AppQuoteAsset = { symbol: "WETH", name: "Wrapped Ether", kind: "crypto", address: base.input.quoteAsset as Address, decimals: 18 };
+  const pair = (state: WizardState, extra: { failed?: boolean; patch?: (c: Partial<WizardState>) => void } = {}) =>
+    render(
+      <PairStep {...props(state)} patch={extra.patch ?? vi.fn()} assets={[weth]} loading={false} failed={extra.failed ?? false} retry={vi.fn()} />,
+    );
+
+  it("starts at 20,000 USD, converts at the pair's price and shows what the rounded tick gives back", () => {
+    pair({ ...base, quotePriceUsd: 2_500 });
+    const input = screen.getByLabelText("Starting market cap") as HTMLInputElement;
+    expect(input.value).toBe("20000");
+    expect(screen.getByText("USD")).toBeInTheDocument();
+    // 20,000 USD / 2,500 = 8 WETH, rounded to tick -232,600: 7.92 WETH, about $19,804.
+    expect(screen.getByTestId("start-cap")).toHaveTextContent("≈ $19,804");
+    expect(screen.getByTestId("start-cap")).toHaveTextContent("7.92 WETH");
+    expect(screen.getByText("-232,600")).toBeInTheDocument();
+    expect(screen.getByText(/Converted at/)).toHaveTextContent("$2,500");
+  });
+
+  it("edits the USD figure and resets it to 20,000 in one click", () => {
+    const patch = vi.fn();
+    pair({ ...base, quotePriceUsd: 2_500, marketCapUsd: "50000" }, { patch });
+    fireEvent.change(screen.getByLabelText("Starting market cap"), { target: { value: "$75,000" } });
+    expect(patch).toHaveBeenCalledWith({ marketCapUsd: "75000" });
+    fireEvent.click(screen.getByRole("button", { name: /Reset to \$20,000/ }));
+    expect(patch).toHaveBeenLastCalledWith({ marketCapUsd: "20000" });
+  });
+
+  it("falls back to quote units when the pair has no USD price", () => {
+    pair({ ...base, quotePriceUsd: null });
+    expect(screen.getByText(/No USD price for WETH right now/)).toBeInTheDocument();
+    expect((screen.getByLabelText("Starting market cap") as HTMLInputElement).value).toBe("10");
+    expect(screen.getByRole("group", { name: "Market cap presets" })).toBeInTheDocument();
+    expect(screen.getByTestId("start-cap").textContent).not.toMatch(/\$/);
+  });
+
+  it("says the allowlist could not be loaded from the indexer or the chain, with a retry", () => {
+    pair(base, { failed: true });
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not load the allowed quote assets from the indexer or the chain.");
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+  });
+});
+
+describe("ReviewStep market cap", () => {
+  const weth: AppQuoteAsset = { symbol: "WETH", name: "Wrapped Ether", kind: "crypto", address: base.input.quoteAsset as Address, decimals: 18 };
+  const review = (state: WizardState) => render(<ReviewStep state={state} quote={weth} gas={{ status: "idle" }} onEdit={vi.fn()} onRerollSalt={vi.fn()} />);
+
+  it("shows the USD cap first and the quote figure second", () => {
+    review({ ...base, quotePriceUsd: 2_500 });
+    const cap = screen.getByTestId("review-cap");
+    expect(cap).toHaveTextContent("Starts at ≈ $19,804 market cap (7.92 WETH,");
+    expect(cap).toHaveTextContent("tick -232,600");
+  });
+
+  it("shows the quote cap alone without a USD price", () => {
+    review({ ...base, quotePriceUsd: null });
+    expect(screen.getByTestId("review-cap")).toHaveTextContent(/^Starts at 10\.07 WETH market cap \(1\.01e-10 WETH per token/);
   });
 });

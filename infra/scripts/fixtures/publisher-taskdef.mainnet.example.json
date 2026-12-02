@@ -1,0 +1,151 @@
+{
+  "taskDefinition": {
+    "taskDefinitionArn": "arn:aws:ecs:eu-north-1:614091683970:task-definition/VaradadevPublisherTaskDef9F8E7D6C:4",
+    "family": "VaradadevPublisherTaskDef9F8E7D6C",
+    "revision": 4,
+    "status": "ACTIVE",
+    "taskRoleArn": "arn:aws:iam::614091683970:role/Varada-dev-Publisher-TaskDefTaskRole-EXAMPLE",
+    "executionRoleArn": "arn:aws:iam::614091683970:role/Varada-dev-Publisher-TaskDefExecutionRole-EXAMPLE",
+    "networkMode": "awsvpc",
+    "requiresCompatibilities": [
+      "FARGATE"
+    ],
+    "compatibilities": [
+      "EC2",
+      "FARGATE"
+    ],
+    "cpu": "512",
+    "memory": "1024",
+    "registeredAt": "2026-11-09T14:00:00.000Z",
+    "containerDefinitions": [
+      {
+        "name": "publisher",
+        "image": "614091683970.dkr.ecr.eu-north-1.amazonaws.com/varada-dev-publisher:62faa8c",
+        "essential": true,
+        "portMappings": [
+          {
+            "containerPort": 42070,
+            "hostPort": 42070,
+            "protocol": "tcp"
+          }
+        ],
+        "environment": [
+          {
+            "name": "NODE_ENV",
+            "value": "production"
+          },
+          {
+            "name": "PORT",
+            "value": "42070"
+          },
+          {
+            "name": "ARKIV_CHAIN",
+            "value": "rabdi"
+          },
+          {
+            "name": "ARKIV_ENABLED",
+            "value": "true"
+          },
+          {
+            "name": "CHAIN_ID",
+            "value": "1"
+          },
+          {
+            "name": "KEEPER_ENABLED",
+            "value": "true"
+          },
+          {
+            "name": "KEEPER_DRY_RUN",
+            "value": "false"
+          },
+          {
+            "name": "X402_FACILITATOR_ENABLED",
+            "value": "true"
+          },
+          {
+            "name": "X402_FACILITATOR_PAY_TO",
+            "value": "0x86Ee4f0aB954D101B408Ac8791402679d9E2ffDE"
+          },
+          {
+            "name": "ZAMA_RELAYER_URL",
+            "value": "https://relayer.mainnet.zama.ai"
+          },
+          {
+            "name": "INDEXER_URL",
+            "value": "https://d37zzxh0cpheuu.cloudfront.net"
+          },
+          {
+            "name": "BEE_GATEWAY_URL",
+            "value": "https://dxi0uw9u68kws.cloudfront.net"
+          },
+          {
+            "name": "PUBLIC_GATEWAY_URL",
+            "value": "https://dxi0uw9u68kws.cloudfront.net"
+          },
+          {
+            "name": "SITE_FEED_OWNER",
+            "value": "0xe896ecbefb0ef3592ecb6b970634ff32b671f4cd"
+          },
+          {
+            "name": "EPOCH_GOVERNOR_ADDRESS",
+            "value": "0x3333333333333333333333333333333333333333"
+          },
+          {
+            "name": "VOTING_SCHEME_ADDRESS",
+            "value": "0x4444444444444444444444444444444444444444"
+          },
+          {
+            "name": "START_BLOCK",
+            "value": "26359850"
+          },
+          {
+            "name": "FACTORY_DEPLOY_BLOCK",
+            "value": "26359850"
+          }
+        ],
+        "secrets": [
+          {
+            "name": "BEE_GATEWAY_AUTH_SECRET",
+            "valueFrom": "arn:aws:secretsmanager:eu-north-1:614091683970:secret:varada/dev/publisher-Pb5678:beeGatewayAuthSecret::"
+          },
+          {
+            "name": "SWARM_BATCH_ID",
+            "valueFrom": "arn:aws:secretsmanager:eu-north-1:614091683970:secret:varada/dev/publisher-Pb5678:swarmBatchId::"
+          },
+          {
+            "name": "ARKIV_ACCESS_KEY",
+            "valueFrom": "arn:aws:secretsmanager:eu-north-1:614091683970:secret:varada/dev/publisher-Pb5678:arkivAccessKey::"
+          },
+          {
+            "name": "ARKIV_PRIVATE_KEY",
+            "valueFrom": "arn:aws:secretsmanager:eu-north-1:614091683970:secret:varada/dev/publisher-Pb5678:arkivPrivateKey::"
+          },
+          {
+            "name": "KEEPER_PRIVATE_KEY",
+            "valueFrom": "arn:aws:secretsmanager:eu-north-1:614091683970:secret:varada/dev/publisher-Pb5678:keeperPrivateKey::"
+          },
+          {
+            "name": "ETH_RPC_URL",
+            "valueFrom": "arn:aws:secretsmanager:eu-north-1:614091683970:secret:varada/dev/publisher-Pb5678:ethRpcUrl::"
+          },
+          {
+            "name": "ZAMA_RELAYER_API_KEY",
+            "valueFrom": "arn:aws:secretsmanager:eu-north-1:614091683970:secret:varada/dev/publisher-Pb5678:zamaRelayerApiKey::"
+          },
+          {
+            "name": "X402_FACILITATOR_TOKEN",
+            "valueFrom": "arn:aws:secretsmanager:eu-north-1:614091683970:secret:varada/dev/publisher-Pb5678:x402FacilitatorToken::"
+          }
+        ],
+        "logConfiguration": {
+          "logDriver": "awslogs",
+          "options": {
+            "awslogs-group": "Varada-dev-Publisher-Logs-EXAMPLE",
+            "awslogs-stream-prefix": "publisher",
+            "awslogs-region": "eu-north-1"
+          }
+        }
+      }
+    ]
+  }
+}

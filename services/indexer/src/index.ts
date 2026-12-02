@@ -59,7 +59,18 @@ import {
   onTextChanged,
   onTokenRegistered,
 } from "./handlers/registry";
-import { onBallotCast, onPollOpened, onTallyRequested, onTallySubmitted } from "./handlers/scheme";
+import {
+  onBallotCast,
+  onBallotCiphertext,
+  onNoirBallotCast,
+  onOutcomeRequested,
+  onOutcomeSubmitted,
+  onPollOpened,
+  onTallyBatchSubmitted,
+  onTallyRequested,
+  onTallySubmitted,
+} from "./handlers/scheme";
+import { endaomentOrgDonationsOf, votingSchemeKindOf } from "./env";
 import {
   onTakeoverCanceled,
   onTakeoverClosed,
@@ -69,7 +80,7 @@ import {
   onTakeoverTallied,
   onTakeoverVoteCast,
 } from "./handlers/takeover";
-import { onPoolTransfer, onTokenTransfer } from "./handlers/market";
+import { onTokenTransfer } from "./handlers/market";
 import { onTokenCreated } from "./handlers/token";
 import {
   onClaimsConverted,
@@ -136,10 +147,25 @@ ponder.on("TokenProfileRegistry:EditorChanged", onEditorChanged);
 ponder.on("TokenProfileRegistry:TextChanged", onTextChanged);
 ponder.on("TokenProfileRegistry:LogoChanged", onLogoChanged);
 ponder.on("TokenProfileRegistry:SuppressionChanged", onSuppressionChanged);
-ponder.on("ZamaVotingScheme:PollOpened", onPollOpened);
-ponder.on("ZamaVotingScheme:BallotCast", onBallotCast);
-ponder.on("ZamaVotingScheme:TallyRequested", onTallyRequested);
-ponder.on("ZamaVotingScheme:TallySubmitted", onTallySubmitted);
+// The chain's private-ballot scheme (from the deployment record, see src/env.ts). Ponder only
+// fetches logs for registered events, so the other scheme entry in ponder.config.ts costs nothing.
+if (votingSchemeKindOf(process.env) === "noir") {
+  ponder.on("NoirVotingScheme:PollOpened", onPollOpened);
+  ponder.on("NoirVotingScheme:BallotCast", onNoirBallotCast);
+  ponder.on("NoirVotingScheme:BallotCiphertext", onBallotCiphertext);
+  ponder.on("NoirVotingScheme:TallyRequested", onTallyRequested);
+  ponder.on("NoirVotingScheme:TallyBatchSubmitted", onTallyBatchSubmitted);
+  ponder.on("NoirVotingScheme:TallySubmitted", onTallySubmitted);
+  ponder.on("NoirVotingScheme:OutcomeRequested", onOutcomeRequested);
+  ponder.on("NoirVotingScheme:OutcomeSubmitted", onOutcomeSubmitted);
+} else {
+  ponder.on("ZamaVotingScheme:PollOpened", onPollOpened);
+  ponder.on("ZamaVotingScheme:BallotCast", onBallotCast);
+  ponder.on("ZamaVotingScheme:TallyRequested", onTallyRequested);
+  ponder.on("ZamaVotingScheme:TallySubmitted", onTallySubmitted);
+  ponder.on("ZamaVotingScheme:OutcomeRequested", onOutcomeRequested);
+  ponder.on("ZamaVotingScheme:OutcomeSubmitted", onOutcomeSubmitted);
+}
 ponder.on("TakeoverGovernor:TakeoverProposed", onTakeoverProposed);
 ponder.on("TakeoverGovernor:TakeoverVoteCast", onTakeoverVoteCast);
 ponder.on("TakeoverGovernor:TakeoverClosed", onTakeoverClosed);
@@ -159,8 +185,9 @@ ponder.on("CuratorRegistry:CurationsSubmitted", onCurationsSubmitted);
 ponder.on("AgentVault:Donated", onVaultDonated);
 ponder.on("AgentVault:Given", onVaultGiven);
 
-// Direct Endaoment org donations (donor leaderboards).
-ponder.on("EndaomentOrg:EntityDonationReceived", onEntityDonationReceived);
+// Direct Endaoment org donations (donor leaderboards). This source has no address filter, which
+// some RPC providers refuse: ENDAOMENT_ORG_DONATIONS=off leaves it out.
+if (endaomentOrgDonationsOf(process.env)) ponder.on("EndaomentOrg:EntityDonationReceived", onEntityDonationReceived);
 
 // Live-donation mode.
 ponder.on("Factory:LiveModeConfigured", onLiveModeConfigured);
@@ -184,4 +211,3 @@ ponder.on("RotationGovernor:CuratedPicksUsed", onRotationCuratedPicksUsed);
 ponder.on("RotationGovernor:BallotPrepared", onRotationBallotPrepared);
 // Market data: holder balances from every transfer; trades from PoolManager transfers' receipts.
 ponder.on("VaradaToken:Transfer", onTokenTransfer);
-ponder.on("VaradaTokenPool:Transfer", onPoolTransfer);

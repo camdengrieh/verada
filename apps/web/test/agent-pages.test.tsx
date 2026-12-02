@@ -100,6 +100,11 @@ const getAgent = vi.fn<(c: unknown, label: string) => Promise<AgentInfo | null>>
 const getAgentReport = vi.fn<(c: unknown, label: string, epoch: string | number | bigint) => Promise<AgentReport | null>>();
 const getDonorBoard = vi.fn<(c: unknown, label: string, opts?: { region?: string }) => Promise<unknown>>(async () => null);
 const listAgents = vi.fn<(c: unknown) => Promise<AgentSummary[]>>();
+const getPackReport = vi.fn<(cfg: unknown, label: string) => Promise<unknown>>(async () => null);
+vi.mock("@/lib/report-pack", async (orig) => ({
+  ...(await orig<typeof import("@/lib/report-pack")>()),
+  getPackReport: (c: unknown, l: string) => getPackReport(c, l),
+}));
 
 vi.mock("@/lib/agents", async (orig) => ({
   ...(await orig<typeof import("@/lib/agents")>()),
@@ -733,6 +738,68 @@ describe("agents index", () => {
     const links = within(screen.getByRole("list", { name: "Agents" })).getAllByRole("link");
     expect(links).toHaveLength(20);
     expect(links.some((a) => a.getAttribute("href") === "./agent/homeless/")).toBe(true);
+  });
+});
+
+describe("preview report from a published pack", () => {
+  const packReport = {
+    epoch: "0",
+    catalogVersion: 1,
+    title: "Homelessness this week",
+    intro: "A preview of the week.",
+    generatedAt: "2026-11-07T00:00:00Z",
+    regions: [
+      {
+        region: "europe",
+        regionBit: null,
+        bucket: null,
+        picksRoot: null,
+        verified: false,
+        weight: 2600,
+        summary: "Shelter and akt lead.",
+        events: [],
+        picks: [{ rank: 0, orgId: "0x01", catalogIndex: 3, name: "Shelter", score: 74, reasons: "Directly responding.", sources: [] }],
+        newsletter: "Europe newsletter text.",
+      },
+    ],
+  };
+  beforeEach(() => {
+    account.address = undefined;
+    getAgent.mockReset().mockResolvedValue(null);
+    getAgentReport.mockReset();
+    getDonorBoard.mockReset().mockResolvedValue(null);
+    getPackReport.mockReset().mockResolvedValue(packReport);
+    config = { ...baseConfig, reportsPackRef: "6ffc1f70421ee162b4653ab3410f7fdfb92deb59b0d722a36c4a58be7b8131bf", swarmGatewayUrl: "https://gw.example" };
+  });
+
+  it("shows the pack's report, labelled a preview, while the agent has no on-chain report", async () => {
+    wrap(<AgentDetail label="homeless" />);
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Preview report" })).toBeInTheDocument());
+    expect(getPackReport).toHaveBeenCalledWith(expect.objectContaining({ reportsPackRef: expect.any(String) }), "homeless");
+    expect(screen.getByRole("note")).toHaveTextContent("Pre-launch preview");
+    expect(screen.getByRole("heading", { name: "Homelessness this week" })).toBeInTheDocument();
+    const picks = screen.getByRole("list", { name: "Europe ranked picks" });
+    expect(within(picks).getAllByRole("listitem")[0]).toHaveTextContent("#1 Shelter");
+    expect(screen.getByText("Preview")).toBeInTheDocument();
+    expect(screen.queryByText("Verified on-chain")).not.toBeInTheDocument();
+    expect(screen.queryByText("Not verified on-chain")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Merkle proof" })).not.toBeInTheDocument();
+  });
+
+  it("is not shown when the indexer has a real report", async () => {
+    getAgent.mockResolvedValue(detail());
+    getAgentReport.mockImplementation(async (_c, _l, e) => report(String(e)));
+    wrap(<AgentDetail label="homeless" />);
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Week 12: winter shelters" })).toBeInTheDocument());
+    expect(screen.queryByRole("heading", { name: "Preview report" })).not.toBeInTheDocument();
+  });
+
+  it("is not shown when no pack is configured", async () => {
+    config = baseConfig;
+    getPackReport.mockResolvedValue(null);
+    wrap(<AgentDetail label="homeless" />);
+    await waitFor(() => expect(screen.getByText("This agent is not registered yet.")).toBeInTheDocument());
+    expect(screen.queryByRole("heading", { name: "Preview report" })).not.toBeInTheDocument();
   });
 });
 

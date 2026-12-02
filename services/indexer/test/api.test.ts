@@ -289,6 +289,28 @@ describe("governance", () => {
     expect((await get(app, `/api/polls/${GOV}/${T1}/-1`)).status).toBe(400);
     expect((await get(app, `/api/polls/zz/${T1}/1`)).status).toBe(400);
   });
+
+  it("pages a poll's ballots in chain order with their ciphertexts", async () => {
+    const { app } = mkApp();
+    const p = await (await get(app, `/api/polls/${GOV}/${T1}/2/ballots?limit=2`)).json();
+    expect(p.ballotCount).toBe(3);
+    expect(p.items.map((b: any) => b.index)).toEqual([0, 1]);
+    expect(p.items[0]).toMatchObject({ voter: T2, weight: "40", ex: "11", ey: "12", c: "13" });
+    expect(p.next).toBe(2);
+    const rest = await (await get(app, `/api/polls/${GOV}/${T1}/2/ballots?offset=2&limit=2`)).json();
+    expect(rest.items.map((b: any) => b.index)).toEqual([2]);
+    expect(rest.next).toBeNull();
+    expect((await get(app, `/api/polls/${GOV}/${T1}/7/ballots`)).status).toBe(404);
+    expect((await get(app, `/api/polls/${GOV}/${T1}/2/ballots?limit=5000`)).status).toBe(400);
+  });
+
+  it("describes the indexed chain", async () => {
+    const { app } = mkApp();
+    expect((await get(app, "/api/chain")).status).toBe(503);
+    const chain = { chainId: 8453, name: "base", explorer: "https://basescan.org", votingScheme: "noir" as const, settlementAsset: T1, startBlock: 1, contracts: { factory: T2 } };
+    const withChain = createApi({ repo: fixtureRepo(), search: { search: async () => [] }, config: readApiConfig({}), chain });
+    expect(await (await get(withChain, "/api/chain")).json()).toEqual(chain);
+  });
 });
 
 describe("takeover state", () => {
@@ -522,6 +544,19 @@ describe("epochs, causes, stats", () => {
     expect((await (await get(app, "/api/causes")).json()).items).toHaveLength(1);
     const s = await (await get(app, "/api/stats")).json();
     expect(s).toMatchObject({ decimals: 6, currency: "USDC", donatedUsdc: "5000000", tokens: 3, liveCauseShare: "4500000", liveDonatedUsdc: "4000000", liveDonations: 3 });
+    expect(s.eth).toMatchObject({ liveCauseShare: "78839280000000000", causeFees: "0" });
+    expect(s).toMatchObject({ ethUsd: null, ethUsdAt: null });
+  });
+
+  it("adds the live ETH price to stats when the feed has one", async () => {
+    const app = createApi({
+      repo: fixtureRepo(),
+      search: { search: async () => [] },
+      config: readApiConfig({}),
+      ethPrice: { current: () => ({ usd: 3021.5, at: 1_800_000_123_456, source: "test" }) },
+    });
+    const s = await (await get(app, "/api/stats")).json();
+    expect(s).toMatchObject({ ethUsd: 3021.5, ethUsdAt: 1_800_000_123 });
   });
 });
 

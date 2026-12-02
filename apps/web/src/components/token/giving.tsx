@@ -23,6 +23,7 @@ import { ballotOptions } from "@/lib/profile";
 import { useSiteRel as useRel } from "@/components/governance/use-rel";
 import { EpochPhaseStrip } from "@/components/epoch-phase";
 import { timingOf, timingPhase } from "@/lib/epoch-timing";
+import { ballotBadge, ballotStateOf } from "@/lib/ballot-state";
 
 /** This epoch's cause pool: the amount so far, its phase and when it changes, and how the ballot is made up. */
 export function PoolSummary({ token, detail, onVote }: { token: Address; detail: TokenDetail; onVote: () => void }) {
@@ -48,9 +49,30 @@ export function PoolSummary({ token, detail, onVote }: { token: Address; detail:
   const common = { amount: usdText(usdcToUsd(pool.total, unit)), attributed: usdText(usdcToUsd(pool.earned, unit)), carriedForward: usdText(usdcToUsd(pool.carriedIn, unit)) };
 
   const strip = <EpochPhaseStrip timing={timing} epoch={epoch} onChange={() => void view.refetch()} />;
+  // Whether this epoch's ballot can be opened (by anyone), is open, or is taking votes now.
+  const ballotState = ballotStateOf(
+    { prepared: frozen, opened: Boolean(ed.poll?.opened) || (frozen && (options.length >= 2 || Boolean(ed.ballotUnavailable))), votingOpensAt: timing.votingOpensAt, end: timing.end },
+    Date.now() / 1000,
+  );
+  const badge = ed.poll?.closed ? null : ballotBadge(ballotState);
+  const ballotNote = badge ? (
+    <div role="status" className="flex flex-wrap items-center gap-2 text-sm text-ink-soft">
+      <Badge tone={badge.tone} dot={badge.dot} title={badge.title}>
+        {badge.label}
+      </Badge>
+      <span>
+        {ballotState === "openable"
+          ? "Nobody has opened this epoch's ballot yet. Any holder can open it from the Vote tab; ballots are refused until it is open."
+          : ballotState === "open"
+            ? `The ballot is open; voting starts in ${opening || "moments"}.`
+            : "Holders are voting privately on this epoch's charity."}
+      </span>
+    </div>
+  ) : null;
   if (mix) {
     return (
       <div className="grid grid-cols-1 gap-3">
+        {ballotNote}
         <CausePoolCard epoch={Number(epoch)} countdown={countdown} {...common} ballot={mix} curator={curator} onVote={onVote} voteLabel={voteLabel} />
         {strip}
       </div>
@@ -58,6 +80,7 @@ export function PoolSummary({ token, detail, onVote }: { token: Address; detail:
   }
   return (
     <div className="grid grid-cols-1 gap-3">
+    {ballotNote}
     <PoolMeter
       epoch={Number(epoch)}
       amount={usdcToUsd(pool.total, unit)}
@@ -67,7 +90,7 @@ export function PoolSummary({ token, detail, onVote }: { token: Address; detail:
       carriedForward={common.carriedForward}
       curator={curator}
       onVote={onVote}
-      voteLabel={voteLabel === "Vote privately" && !frozen ? "See the ballot" : voteLabel}
+      voteLabel={ballotState === "openable" ? "Open the ballot" : voteLabel === "Vote privately" && !frozen ? "See the ballot" : voteLabel}
       headingLevel={2}
     />
     {strip}

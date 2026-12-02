@@ -29,8 +29,15 @@ export function relativizeHtml(html, depth) {
 }
 
 // Script URL looks like <root>/_next/static/chunks/webpack-<hash>.js; strip the last three segments.
+// A Web Worker chunk (the ballot worker, <root>/_next/static/chunks/<name>.<hash>.js) has its own
+// runtime and no document: there the worker's own script URL (self.location) gives the same root.
 const RUNTIME_PUBLIC_PATH =
-  '(function(){try{var s=document.currentScript&&document.currentScript.src;if(s){return new URL("../../",s).pathname}}catch(e){}return"/_next/"})()';
+  '(function(){try{var s=typeof document!=="undefined"?document.currentScript&&document.currentScript.src:self.location&&self.location.href;if(s){return new URL("../../",s).pathname}}catch(e){}return"/_next/"})()';
+
+/** A worker entry chunk: its own webpack runtime (it loads further chunks with importScripts). */
+export function isWorkerRuntime(js) {
+  return js.includes("importScripts(") && /\.p="\/_next\/"/.test(js);
+}
 
 export function patchRuntime(js) {
   return js.replace(/\.p="\/_next\/"/g, `.p=${RUNTIME_PUBLIC_PATH}`);
@@ -101,8 +108,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
       const depth = rel.split("/").length - 1;
       writeFileSync(file, relativizeHtml(readFileSync(file, "utf8"), depth));
       htmlCount++;
-    } else if (file.endsWith(".js") && /\/webpack-[^/]*\.js$/.test(file)) {
+    } else if (file.endsWith(".js") && (/\/webpack-[^/]*\.js$/.test(file) || /\/_next\/static\/chunks\/[^/]+\.js$/.test(file))) {
       const src = readFileSync(file, "utf8");
+      if (!/\/webpack-[^/]*\.js$/.test(file) && !isWorkerRuntime(src)) continue;
       const next = patchRuntime(src);
       if (next !== src) {
         writeFileSync(file, next);

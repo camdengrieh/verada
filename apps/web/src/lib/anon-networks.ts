@@ -5,7 +5,7 @@
  * bundle by keccak256 hash. Addresses come from the project's adopters.json5.
  * `specifierChainId` is the chain the specifier lives on: the harness's one
  * direct bootstrap read must go to an RPC of that chain. It is not a limit on
- * which RPCs the anonymized fetch can reach (those are the app's mainnet RPCs).
+ * which RPCs the anonymized fetch can reach (those are the app chain's RPCs: Ethereum's or Base's).
  */
 export interface AnonNetwork {
   label: string;
@@ -14,8 +14,8 @@ export interface AnonNetwork {
   specifier: string;
   specifierChainId: number;
   /**
-   * Public RPCs of `specifierChainId` for the bootstrap read when it is not the app's
-   * chain. Mainnet specifiers use the app's own RPC list instead.
+   * Public RPCs of `specifierChainId` for the bootstrap read, when the network has its own.
+   * Mainnet specifiers use the app's own RPC list on Ethereum and Ethereum's public RPCs on Base.
    */
   bootstrapRpcUrls?: readonly string[];
   anonymizes: boolean;

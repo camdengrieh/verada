@@ -1,4 +1,17 @@
-import { donationDistributorAbi, epochGovernorAbi, feeVaultAbi, rotationGovernorAbi, takeoverGovernorAbi, varadaFactoryAbi, varadaLpLockerAbi, zamaVotingSchemeAbi } from "@varada/sdk/abis";
+import {
+  donationDistributorAbi,
+  epochGovernorAbi,
+  feeConsolidatorAbi,
+  feeVaultAbi,
+  liveDonationVaultAbi,
+  noirVotingSchemeAbi,
+  rotationGovernorAbi,
+  takeoverGovernorAbi,
+  varadaFactoryAbi,
+  varadaLiveHookAbi,
+  varadaLpLockerAbi,
+  zamaVotingSchemeAbi,
+} from "@varada/sdk/abis";
 import {
   BaseError,
   ContractFunctionRevertedError,
@@ -16,7 +29,7 @@ import {
   zeroAddress,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { mainnet } from "viem/chains";
+import { base, mainnet } from "viem/chains";
 import {
   ballotCall,
   ballotCommitment as ballotCommitmentOf,
@@ -37,6 +50,11 @@ import {
   type KeeperAction,
   type RotationReader,
 } from "./chain.js";
+
+/** `retryHeld(address token, bytes32 causeId, uint256 amount)` (the hook also has a bucket overload) plus the hook's errors. */
+const RETRY_HELD_ABI = varadaLiveHookAbi.filter(
+  (x) => x.type === "error" || (x.type === "function" && x.name === "retryHeld" && x.inputs[0]?.type === "address"),
+) as Abi;
 
 /** The ballot's org ids could be read from neither the indexer nor the governor's logs. */
 export class BallotUnavailable extends Error {
@@ -69,15 +87,23 @@ export interface ViemChainOptions {
    */
   ballotSource?: (token: Address, epoch: bigint) => Promise<readonly Hex[] | null>;
   receiptTimeoutMs?: number;
+  /** Per-request RPC timeout (default 30 s). */
+  rpcTimeoutMs?: number;
   /** `FeeVault` and `DonationDistributor`: targets of the `settle` and `distribute` actions. */
   feeVault?: Address;
   donationDistributor?: Address;
+  /**
+   * The chain's `NoirVotingScheme`: its polls are read and submitted with the Noir ABI (same
+   * selectors as Zama's, plus `submitBatch`, and its own errors). Every other scheme is Zama.
+   */
+  noirScheme?: Address;
   /** Test seam: replaces the RPC transport built from `rpcUrls`. */
   transport?: Transport;
 }
 
 export function chainFor(chainId: number, rpcUrls: string[]): Chain {
   if (chainId === mainnet.id) return mainnet;
+  if (chainId === base.id) return base;
   return defineChain({
     id: chainId,
     name: `chain-${chainId}`,
@@ -86,9 +112,9 @@ export function chainFor(chainId: number, rpcUrls: string[]): Chain {
   });
 }
 
-export function transportFor(rpcUrls: string[]): Transport {
+export function transportFor(rpcUrls: string[], timeoutMs = 30_000): Transport {
   if (rpcUrls.length === 0) throw new Error("no RPC URL");
-  const one = (u: string) => http(u, { batch: true, timeout: 30_000, retryCount: 2 });
+  const one = (u: string) => http(u, { batch: true, timeout: timeoutMs, retryCount: 2 });
   return rpcUrls.length === 1 ? one(rpcUrls[0]!) : fallback(rpcUrls.map(one));
 }
 
@@ -119,7 +145,7 @@ export function createViemChain(opts: ViemChainOptions): {
   publicClient: PublicClient;
 } {
   const chain = chainFor(opts.chainId, opts.rpcUrls);
-  const transport = opts.transport ?? transportFor(opts.rpcUrls);
+  const transport = opts.transport ?? transportFor(opts.rpcUrls, opts.rpcTimeoutMs);
   const publicClient = createPublicClient({ chain, transport }) as PublicClient;
   const account = privateKeyToAccount(opts.privateKey);
   const wallet = createWalletClient({ chain, transport, account });
@@ -128,6 +154,9 @@ export function createViemChain(opts: ViemChainOptions): {
 
   const read = <T>(address: Address, abi: Abi, functionName: string, args: readonly unknown[] = []) =>
     publicClient.readContract({ address, abi, functionName, args } as never) as Promise<T>;
+  /** The ABI a poll's scheme is read and called with. */
+  const schemeAbi = (scheme: Address): Abi =>
+    (opts.noirScheme && scheme.toLowerCase() === opts.noirScheme.toLowerCase() ? noirVotingSchemeAbi : zamaVotingSchemeAbi) as Abi;
 
   const chunk = opts.logChunk ?? 10_000n;
   const ballotPrepared = epochGovernorAbi.find((x) => x.type === "event" && x.name === "BallotPrepared");
@@ -172,7 +201,7 @@ export function createViemChain(opts: ViemChainOptions): {
       return { opened, closed, finalized, voterCount, scheme };
     },
     async tallyOf(scheme, governor, token, scope) {
-      const [isFinal, counts] = await read<readonly [boolean, readonly bigint[]]>(scheme, zamaVotingSchemeAbi, "tallyOf", [governor, token, scope]);
+      const [isFinal, counts] = await read<readonly [boolean, readonly bigint[]]>(scheme, schemeAbi(scheme), "tallyOf", [governor, token, scope]);
       return { isFinal, counts };
     },
     tallyHandles: (scheme, governor, token, scope) => read<readonly Hex[]>(scheme, zamaVotingSchemeAbi, "tallyHandles", [governor, token, scope]),
@@ -261,7 +290,7 @@ export function createViemChain(opts: ViemChainOptions): {
         return { status: s, voteEnd: BigInt(voteEnd), voters: BigInt(voters), scheme };
       },
       async outcomeOf(scheme, governor, token, scope) {
-        const [isFinal, winner] = await read<readonly [boolean, number]>(scheme, zamaVotingSchemeAbi, "outcomeOf", [governor, token, scope]);
+        const [isFinal, winner] = await read<readonly [boolean, number]>(scheme, schemeAbi(scheme), "outcomeOf", [governor, token, scope]);
         return { isFinal, winner: Number(winner) };
       },
       outcomeHandle: (scheme, governor, token, scope) => read<Hex>(scheme, zamaVotingSchemeAbi, "outcomeHandle", [governor, token, scope]),
@@ -292,7 +321,7 @@ export function createViemChain(opts: ViemChainOptions): {
       case "executePeriodProposal":
         return { address: needRotation(), abi: rotationGovernorAbi, functionName: a.kind, args: [a.id] };
       case "submitOutcome":
-        return { address: a.scheme, abi: zamaVotingSchemeAbi, functionName: "submitOutcome", args: [a.governor, a.token, a.scope, a.cleartexts, a.proof] };
+        return { address: a.scheme, abi: schemeAbi(a.scheme), functionName: "submitOutcome", args: [a.governor, a.token, a.scope, a.cleartexts, a.proof] };
       case "openEpoch":
       case "prepareBallot":
       case "prepareCuratedBallot":
@@ -302,7 +331,15 @@ export function createViemChain(opts: ViemChainOptions): {
       case "finalizeEpoch":
         return { address: eg, abi: epochGovernorAbi, functionName: a.kind, args: [a.token, a.epoch, a.orgIds] };
       case "submitTally":
-        return { address: a.scheme, abi: zamaVotingSchemeAbi, functionName: "submitTally", args: [a.governor, a.token, a.scope, a.cleartexts, a.proof] };
+        return { address: a.scheme, abi: schemeAbi(a.scheme), functionName: "submitTally", args: [a.governor, a.token, a.scope, a.cleartexts, a.proof] };
+      case "submitBatch":
+        return { address: a.scheme, abi: noirVotingSchemeAbi as Abi, functionName: "submitBatch", args: [a.governor, a.token, a.scope, a.stateOut, a.proof] };
+      case "syncReference":
+        return { address: a.consolidator, abi: feeConsolidatorAbi as Abi, functionName: "syncReference", args: [a.key] };
+      case "retryHeld":
+        return { address: a.hook, abi: RETRY_HELD_ABI, functionName: "retryHeld", args: [a.token, a.causeId, a.amount] };
+      case "flushLive":
+        return { address: a.vault, abi: liveDonationVaultAbi as Abi, functionName: "flush", args: [a.token, a.causeId] };
       case "closeProposal":
       case "recordTally":
       case "execute":

@@ -25,11 +25,14 @@ export function AgentRegionView({
   label,
   epoch,
   headingLevel = 3,
+  preview = false,
 }: {
   region: AgentRegionReport;
   label?: string;
   epoch?: string;
   headingLevel?: 2 | 3;
+  /** A pre-launch preview from a published pack: not on chain, so nothing can be verified yet. */
+  preview?: boolean;
 }) {
   const deps = useDeps();
   const H = `h${headingLevel}` as "h2" | "h3";
@@ -56,6 +59,10 @@ export function AgentRegionView({
             <ShieldCheck aria-hidden="true" />
             Verified on-chain
           </Badge>
+        ) : preview ? (
+          <Badge tone="neutral" shape="pill">
+            Preview
+          </Badge>
         ) : (
           <Badge tone="live" shape="pill">
             <CircleAlert aria-hidden="true" />
@@ -66,7 +73,9 @@ export function AgentRegionView({
       <p className="m-0 text-sm text-ink-soft">
         {region.verified
           ? "These picks match the root the agent submitted on chain."
-          : region.picksRoot
+          : preview
+            ? "Researched for launch; these picks are not on chain yet."
+            : region.picksRoot
             ? "The picks in this report do not match the root the agent submitted on chain, so they may not be the ones ballots use."
             : "The agent submitted no picks for this region on chain."}
         {region.picksRoot && (

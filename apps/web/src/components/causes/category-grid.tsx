@@ -18,22 +18,30 @@ export interface CategoryCount {
  * filters the catalogue below; counts and totals are shown only once the indexer has reported them.
  */
 export function CategoryGrid({
-  selected,
+  selected = [],
   onToggle,
   counts,
   totals,
   agentHref,
+  slugs,
+  hrefOf,
 }: {
-  selected: readonly string[];
-  onToggle(slug: string): void;
+  selected?: readonly string[];
+  onToggle?(slug: string): void;
   counts?: readonly CategoryCount[];
   totals?: readonly CategoryTotal[];
   /** Page link for an agent label; omit to hide the curator links. */
   agentHref?(label: string): string;
+  /** Only these categories, in this order (default: all of them, in catalogue order). */
+  slugs?: readonly string[];
+  /** Makes each tile a link to this href instead of a toggle button (the home page links into /causes/). */
+  hrefOf?(slug: string): string;
 }) {
+  const shown = slugs ? slugs.flatMap((s) => CATEGORIES.filter((c) => c.slug === s)) : CATEGORIES;
+  const tile = "flex min-h-11 flex-1 flex-col items-start gap-2 rounded-[20px] p-3 text-left no-underline outline-none focus-visible:ring-[3px] focus-visible:ring-ring/35";
   return (
     <ul className="@container m-0 grid list-none grid-cols-2 gap-3 p-0 @xl:grid-cols-3 @3xl:grid-cols-4 @6xl:grid-cols-6" aria-label="Cause categories">
-      {CATEGORIES.map((c) => {
+      {shown.map((c) => {
         const on = selected.includes(c.slug);
         const orgs = counts?.find((x) => x.slug === c.slug)?.orgs;
         const given = totals?.find((x) => x.slug === c.slug)?.donated;
@@ -49,24 +57,15 @@ export function CategoryGrid({
                 on ? "border-sage bg-sage-tint/50 shadow-paper" : "border-line",
               )}
             >
-              <button
-                type="button"
-                aria-pressed={on}
-                onClick={() => onToggle(c.slug)}
-                className="flex min-h-11 flex-1 flex-col items-start gap-2 rounded-[20px] p-3 text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring/35"
-              >
-                <CauseIcon cause={causeNameOfSlug(c.slug)} size={44} decorative />
-                <span className="text-[15px] font-semibold leading-tight text-ink">{c.label}</span>
-                <span className="text-xs text-ink-muted">
-                  {orgs !== undefined ? <span className="num">{orgs.toLocaleString("en-US")} charities</span> : "Charities in the catalogue"}
-                  {given !== undefined && given > 0n ? (
-                    <>
-                      <br />
-                      <span className="num font-semibold text-sage-ink">{formatUsd(usdcToNumber(given), { compact: true })} given</span>
-                    </>
-                  ) : null}
-                </span>
-              </button>
+              {hrefOf ? (
+                <a href={hrefOf(c.slug)} className={tile}>
+                  <TileBody slug={c.slug} label={c.label} orgs={orgs} given={given} />
+                </a>
+              ) : (
+                <button type="button" aria-pressed={on} onClick={() => onToggle?.(c.slug)} className={tile}>
+                  <TileBody slug={c.slug} label={c.label} orgs={orgs} given={given} />
+                </button>
+              )}
               {agent && agentHref ? (
                 <a href={agentHref(agent)} className="mx-3 mb-1 inline-flex min-h-11 items-center self-start text-[13px] font-semibold text-ink-soft underline-offset-4 hover:underline">
                   Curator agent
@@ -78,5 +77,23 @@ export function CategoryGrid({
         );
       })}
     </ul>
+  );
+}
+
+function TileBody({ slug, label, orgs, given }: { slug: string; label: string; orgs: number | undefined; given: bigint | undefined }) {
+  return (
+    <>
+      <CauseIcon cause={causeNameOfSlug(slug)} size={44} decorative />
+      <span className="text-[15px] font-semibold leading-tight text-ink">{label}</span>
+      <span className="text-xs text-ink-muted">
+        {orgs !== undefined ? <span className="num">{orgs.toLocaleString("en-US")} charities</span> : "Charities in the catalogue"}
+        {given !== undefined && given > 0n ? (
+          <>
+            <br />
+            <span className="num font-semibold text-sage-ink">{formatUsd(usdcToNumber(given), { compact: true })} given</span>
+          </>
+        ) : null}
+      </span>
+    </>
   );
 }

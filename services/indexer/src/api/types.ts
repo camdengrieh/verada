@@ -173,6 +173,28 @@ export interface PollRow {
   openedAt: bigint;
   closedAt: bigint | null;
   finalAt: bigint | null;
+  /** Closed for its winner only (`OutcomeRequested`); then `winner` is set once final (255 = none). */
+  outcomeOnly?: boolean;
+  minWeight?: bigint | null;
+  winner?: number | null;
+  /** Noir: ballots already proven by tally batches (multiple of 32); 0 on Zama. */
+  processed?: number;
+}
+
+/**
+ * A ballot of a poll. On Noir `index` is its position in the ballot chain and `ex`, `ey`, `c` the
+ * public ciphertext (what the keeper proves the tally over); all four are null on Zama.
+ */
+export interface BallotRow {
+  ballotRef: Hex;
+  voter: Hex;
+  weight: bigint;
+  castAt: bigint;
+  txHash: Hex;
+  index: number | null;
+  ex: bigint | null;
+  ey: bigint | null;
+  c: bigint | null;
 }
 
 export interface TakeoverRow {
@@ -239,7 +261,7 @@ export interface DonationRow {
 
 export interface Stats {
   tokens: number;
-  /** All amounts are USDC base units (6 decimals). */
+  /** Top-level amounts are USDC base units (6 decimals), from USDC-donation tokens only. */
   platformFees: bigint;
   causeFees: bigint;
   consolidatedUsdc: bigint;
@@ -249,6 +271,14 @@ export interface Stats {
   liveCauseShare: bigint;
   liveDonatedUsdc: bigint;
   liveDonations: number;
+  /** The same sums for ETH-donation tokens, in wei (18 decimals). Never add these to the USDC fields. */
+  eth: {
+    platformFees: bigint;
+    causeFees: bigint;
+    donated: bigint;
+    liveCauseShare: bigint;
+    liveDonated: bigint;
+  };
   votes: number;
   epochsFinalized: number;
   causes: number;
@@ -339,6 +369,8 @@ export interface Repo {
   /** Executed takeovers of `token` so far (0 when none). */
   takeoverExecutions(token: Hex): Promise<number>;
   getPoll(governor: Hex, token: Hex, scope: bigint): Promise<PollRow | null>;
+  /** A poll's ballots in chain order (Noir index, then cast time), `offset` skipped. */
+  listBallots?(governor: Hex, token: Hex, scope: bigint, offset: number, limit: number): Promise<BallotRow[]>;
   stats(): Promise<Stats>;
   /** Tokens with any activity in epochs `>= sinceEpoch` or after `sinceTime` (seconds), by address. */
   activeTokens(sinceEpoch: bigint, sinceTime: bigint): Promise<TokenActivity[]>;

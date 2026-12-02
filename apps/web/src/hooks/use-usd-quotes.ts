@@ -6,7 +6,7 @@ import type { Address } from "viem";
 import { isAddress } from "viem";
 import type { UsdQuote } from "@varada/sdk";
 import { useDeps } from "@/components/providers";
-import { BASE_PRICED, isStableAddress, loadDiscoveredUsdQuotes, mergeUsdQuotes, registryUsdQuotes } from "@/lib/usd-pricing";
+import { basePriced, isStableAddress, loadDiscoveredUsdQuotes, mergeUsdQuotes, registryUsdQuotes } from "@/lib/usd-pricing";
 import { useQuoteAssets } from "@/lib/use-quote-assets";
 
 export interface UsdQuotes {
@@ -42,7 +42,7 @@ export function useUsdQuotes(extra: readonly (string | null | undefined)[] = [])
 
   const extraKey = extra.filter((a): a is string => Boolean(a) && isAddress(a as string, { strict: false })).map((a) => a.toLowerCase()).sort().join(",");
   const wanted = useMemo(() => {
-    const set = new Set<string>([...BASE_PRICED, ...registry.assets.map((a) => a.address), ...(extraKey ? extraKey.split(",") : [])].map((a) => a.toLowerCase()));
+    const set = new Set<string>([...basePriced(), ...registry.assets.map((a) => a.address), ...(extraKey ? extraKey.split(",") : [])].map((a) => a.toLowerCase()));
     return [...set].sort();
   }, [registry.assets, extraKey]);
   // Only what the registry could not price needs the discovery read.

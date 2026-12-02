@@ -1,5 +1,7 @@
-/** What the token page shows about a pool's quote asset, from its address (WETH, USDC or an Ondo token). */
-import { EXTERNAL_ADDRESSES, ONDO_TOKENS, ondoSymbolOf } from "@varada/sdk";
+/** What the token page shows about a pool's quote asset, from its address (WETH, USDC, an Ondo token or a Coinbase stock). */
+import { ONDO_TOKENS, ondoSymbolOf } from "@varada/sdk";
+import { appExternal } from "./app-chain";
+import { coinbaseStockOf } from "./quote-assets";
 import type { QuoteKind } from "@varada/ui/components/varada/stock-logo";
 
 export interface QuoteInfo {
@@ -21,8 +23,12 @@ const KIND_WORD: Record<string, string> = { Stock: "tokenized stock", ETF: "toke
 export function quoteInfo(address: string | null | undefined): QuoteInfo | null {
   if (!address) return null;
   const a = address.toLowerCase();
-  if (a === EXTERNAL_ADDRESSES.weth.toLowerCase()) return { address, symbol: "WETH", name: "Wrapped Ether", kind: "crypto", ondo: false, usd: false };
-  if (a === EXTERNAL_ADDRESSES.usdc.toLowerCase()) return { address, symbol: "USDC", name: "USD Coin", kind: "crypto", ondo: false, usd: true };
+  const ext = appExternal();
+  if (a === ext.weth.toLowerCase()) return { address, symbol: "WETH", name: "Wrapped Ether", kind: "crypto", ondo: false, usd: false };
+  if (a === ext.usdc.toLowerCase()) return { address, symbol: "USDC", name: "USD Coin", kind: "crypto", ondo: false, usd: true };
+  // Coinbase stocks follow the US session like Ondo's (`ondo` marks session-bound pricing).
+  const cb = coinbaseStockOf(address);
+  if (cb) return { address, symbol: cb.symbol, name: cb.name, kind: "stock", ondo: true, usd: false };
   const sym = ondoSymbolOf(address);
   if (sym) {
     const k = ONDO_TOKENS[sym].kind;

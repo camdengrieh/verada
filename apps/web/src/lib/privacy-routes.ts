@@ -2,6 +2,8 @@
  * What leaves the browser, where it goes and who can see it: the web app's side of docs/PRIVACY.md,
  * as data for the privacy dialog. Keep it in step with that document.
  */
+import type { VotingSchemeKind } from "@varada/sdk";
+
 export type RouteKind = "mixnet" | "direct" | "wallet" | "chain";
 
 export interface PrivacyRoute {
@@ -16,6 +18,24 @@ export interface PrivacyRoute {
 
 export const PRIVACY_SUMMARY =
   "Chain reads go through the {network} mixnet, so the RPC provider never sees your IP. Account reads (your balance, voting weight and allowance) use a separate random key per address and never fall back to a direct connection. A few requests cannot go through the mixnet; they are listed here.";
+
+/** The ballot route on a Zama chain (Ethereum). */
+const ZAMA_BALLOT: PrivacyRoute = {
+  id: "zama-relayer",
+  what: "Encrypting a ballot: the FHE key and input proof",
+  kind: "direct",
+  sees: "Zama's relayer sees your IP, the voting contract and your address, never your choice.",
+  note: "The SDK cannot send these through the mixnet. An operator can put a proxy in front of the relayer.",
+};
+
+/** The ballot route on a Noir chain (Base): no relayer, two reads, the rest stays in the browser. */
+const NOIR_BALLOT: PrivacyRoute = {
+  id: "noir-ballot",
+  what: "Encrypting a ballot: the poll's id and decryptor key",
+  kind: "mixnet",
+  sees: "Read from the chain under your account's random key; the ballot is built in your browser. No relayer or other service is asked.",
+  note: "The ballot circuit, its prover and their key material load from this site. The decryptor key holder (the platform keeper) can read individual choices; it publishes only proven totals.",
+};
 
 export const PRIVACY_ROUTES: readonly PrivacyRoute[] = [
   {
@@ -39,13 +59,7 @@ export const PRIVACY_ROUTES: readonly PrivacyRoute[] = [
     sees: "The indexer sees your IP and which pages you open while it answers, never a wallet address, and it keeps no access logs.",
     note: "Turn on routing in the privacy menu to send these through the mixnet too.",
   },
-  {
-    id: "zama-relayer",
-    what: "Encrypting a ballot: the FHE key and input proof",
-    kind: "direct",
-    sees: "Zama's relayer sees your IP, the voting contract and your address, never your choice.",
-    note: "The SDK cannot send these through the mixnet. An operator can put a proxy in front of the relayer.",
-  },
+  ZAMA_BALLOT,
   {
     id: "transactions",
     what: "Votes, donations and launches you sign",
@@ -67,3 +81,14 @@ export const PRIVACY_ROUTES: readonly PrivacyRoute[] = [
     note: "With very few voters the totals can still point to a choice.",
   },
 ];
+
+const NOIR_CHAIN: Pick<PrivacyRoute, "sees" | "note"> = {
+  sees: "Public: the voter and weight of a ballot, and the donor of any vault donation. Only a ballot's choice is encrypted. The keeper decrypts ballots only inside the tally proof and posts per-option totals (or only the winner) with a proof the contract checks.",
+  note: "With very few voters the totals can still point to a choice. The key holder itself can read choices (trust level L0, docs/PRIVACY.md).",
+};
+
+/** The routes for a chain's voting scheme: Zama's relayer on Ethereum, none on a Noir chain (Base). */
+export function privacyRoutesFor(scheme: VotingSchemeKind): readonly PrivacyRoute[] {
+  if (scheme !== "noir") return PRIVACY_ROUTES;
+  return PRIVACY_ROUTES.map((r) => (r.id === ZAMA_BALLOT.id ? NOIR_BALLOT : r.id === "chain" ? { ...r, ...NOIR_CHAIN } : r));
+}

@@ -16,6 +16,7 @@ import { CommandPalette } from "@/components/discover/command-palette";
 import { URL_EVENT } from "@/components/discover/hooks";
 import { NAV_ITEMS, relativeRoot } from "@/components/nav";
 import { PrivacyMenu } from "@/components/privacy-status";
+import { SiteNotice } from "@/components/site-notice";
 import { useAppConfig } from "@/components/providers";
 import { agentFromLocation } from "@/lib/host";
 import { SiteRootContext } from "@/lib/site-root";
@@ -73,6 +74,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-md focus:bg-ink focus:px-4 focus:py-2 focus:text-paper">
         Skip to content
       </a>
+      <SiteNotice />
       <SiteHeader
         links={links}
         activeHref={href(route)}

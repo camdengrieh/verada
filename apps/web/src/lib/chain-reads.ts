@@ -1,6 +1,6 @@
 /** Direct chain reads (viem), used when every indexer URL is unreachable. */
 import { createPublicClient, getAbiItem, zeroAddress, type Address, type Hex, type PublicClient } from "viem";
-import { mainnet } from "viem/chains";
+import { appChain, appChainOf } from "./app-chain";
 import { categorySlugs, causeIdOfOrg, effectiveBallotSize, getTokenAddressByLabel, getTokenTextRecord, isValidLabel, readEpochWindow, regionSlugs, TOKEN_TEXT_KEYS, tokenLabelhash } from "@varada/sdk";
 import {
   epochGovernorAbi,
@@ -17,7 +17,7 @@ import type { PrivateRpc } from "./private-rpc";
 
 /** Public-scope client: global data only. For anything keyed by a user's address use createAccountClient. */
 export function createChainClient(rpc: PrivateRpc): PublicClient {
-  return createPublicClient({ chain: mainnet, transport: rpc.transport({ kind: "public" }) }) as PublicClient;
+  return createPublicClient({ chain: appChain().chain, transport: rpc.transport({ kind: "public" }) }) as PublicClient;
 }
 
 const tokenCreated = getAbiItem({ abi: varadaFactoryAbi, name: "TokenCreated" });
@@ -207,13 +207,15 @@ export const BALLOT_LOG_CHUNK = 5_000n;
  * Cause ids of a prepared epoch's options, in ballot order. The governor stores only a commitment to
  * the ballot, so the options come from its `BallotPrepared` log (org ids; cause id = keccak256).
  * A ballot is prepared during the epoch it names, so only blocks since `epochStart` are scanned:
- * mainnet blocks are at least 12 s apart, so `latest - (latest.timestamp - epochStart) / 12` is at
- * or before the epoch's first block. The scan runs in {@link BALLOT_LOG_CHUNK} ranges, oldest first.
+ * blocks are at least `minBlockTimeSec` apart (Ethereum 12 s, Base 2 s), so
+ * `latest - (latest.timestamp - epochStart) / minBlockTimeSec` is at or before the epoch's first
+ * block. The scan runs in {@link BALLOT_LOG_CHUNK} ranges, oldest first.
  */
 export async function chainEpochOptions(client: PublicClient, cfg: AppConfig, token: Address, epoch: bigint, epochStart: bigint): Promise<Hex[]> {
   if (!cfg.governorAddress) throw new Error("Governor address not configured");
   const head = await client.getBlock({ blockTag: "latest" });
-  const back = head.timestamp > epochStart ? (head.timestamp - epochStart) / 12n + 1n : 1n;
+  const blockTime = BigInt(appChainOf(cfg.chainId).minBlockTimeSec);
+  const back = head.timestamp > epochStart ? (head.timestamp - epochStart) / blockTime + 1n : 1n;
   const floor = cfg.factoryDeployBlock ?? 0n;
   let from = head.number > back ? head.number - back : 0n;
   if (from < floor) from = floor;

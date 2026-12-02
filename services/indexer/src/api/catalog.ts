@@ -27,6 +27,11 @@ export interface CatalogOrgResult {
    * different when the live entity was created under another id. Absent on older builds.
    */
   ethOrgId?: Hex;
+  /**
+   * The org id Endaoment's factory uses on the indexed chain (`CHAIN_ID`), when the build resolved
+   * it: on Base some large orgs live under another id than on Ethereum. Absent on older builds.
+   */
+  chainOrgId?: Hex;
 }
 
 export interface CatalogEntryWithProof extends CatalogEntry {
@@ -67,18 +72,24 @@ interface NamedOrg {
 }
 const LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{1,61}[a-z0-9])$/;
 const HEX32_RE = /^0x[0-9a-fA-F]{64}$/;
-function nameFields(o: CatalogOrg): Pick<CatalogOrgResult, "label" | "ethOrgId"> {
+function chainOrgIdOf(n: NamedOrg, chainId: number): Hex | undefined {
+  const ch = Array.isArray(n.chains) ? n.chains.find((x) => x?.chainId === chainId && x.source !== "unresolved") : undefined;
+  return typeof ch?.orgId === "string" && HEX32_RE.test(ch.orgId) && !/^0x0+$/.test(ch.orgId) ? (ch.orgId as Hex) : undefined;
+}
+
+function nameFields(o: CatalogOrg, chainId = 1): Pick<CatalogOrgResult, "label" | "ethOrgId" | "chainOrgId"> {
   const n = o as unknown as NamedOrg;
-  const eth = Array.isArray(n.chains) ? n.chains.find((ch) => ch?.chainId === 1 && ch.source !== "unresolved") : undefined;
-  const ethOrgId = typeof eth?.orgId === "string" && HEX32_RE.test(eth.orgId) && !/^0x0+$/.test(eth.orgId) ? (eth.orgId as Hex) : undefined;
+  const ethOrgId = chainOrgIdOf(n, 1);
+  const chainOrgId = chainId === 1 ? ethOrgId : chainOrgIdOf(n, chainId);
   return {
     ...(typeof n.label === "string" && LABEL_RE.test(n.label) ? { label: n.label } : {}),
     ...(ethOrgId ? { ethOrgId } : {}),
+    ...(chainOrgId ? { chainOrgId } : {}),
   };
 }
 
-const toResult = (o: CatalogOrg): CatalogOrgResult => ({
-  ...nameFields(o),
+const toResultOn = (chainId: number) => (o: CatalogOrg): CatalogOrgResult => ({
+  ...nameFields(o, chainId),
   orgId: o.orgId,
   causeId: o.causeId,
   ein: o.ein,
@@ -125,10 +136,11 @@ const slugOfCategory = (bit: number) => CATEGORIES.find((c) => c.bit === bit)?.s
 const slugOfRegion = (bit: number) => REGIONS.find((r) => r.bit === bit)?.slug ?? `region-${bit}`;
 
 /** Builds the in-memory indexes over a loaded catalogue. Exported for tests. */
-export function catalogStoreOf(c: BuiltCatalog | null): CatalogStore {
+export function catalogStoreOf(c: BuiltCatalog | null, chainId = 1): CatalogStore {
   if (!c) {
     return { catalog: () => null, search: () => null, causes: () => null, org: () => null, entries: () => null, entriesOf: () => null, pool: () => null };
   }
+  const toResult = toResultOn(chainId);
   // Searchable text: the name, the ENS label and the EIN (digits only, so "52-0907625" matches too).
   const names = c.orgs.map((o) => {
     const label = nameFields(o).label;
@@ -223,9 +235,46 @@ export function catalogStoreOf(c: BuiltCatalog | null): CatalogStore {
   };
 }
 
+/** Backoff between failed catalogue loads: `initialMs`, doubling per failure, capped at `maxMs`. */
+export const CATALOG_RETRY = { initialMs: 15_000, maxMs: 600_000 } as const;
+
+/** The delay before the retry that follows the `failures`-th consecutive failed load (1-based). No jitter. */
+export function catalogRetryDelay(failures: number, retry: { initialMs: number; maxMs: number } = CATALOG_RETRY): number {
+  const n = Math.max(1, Math.floor(failures));
+  // 2 ** n overflows to Infinity long after the cap, so the min() keeps it finite.
+  return Math.min(retry.maxMs, retry.initialMs * 2 ** (n - 1));
+}
+
+/**
+ * The longest one load may take before it is aborted and counted as failed. `orgs.jsonl` of a full
+ * catalogue is ~360 MB, so this is generous; it exists so a gateway that accepts the request and
+ * then stalls (an unsynced Swarm chunk) cannot leave the routes at 503 with no retry scheduled.
+ */
+export const CATALOG_ATTEMPT_TIMEOUT_MS = 900_000;
+
+/** A load that returned a catalogue whose `meta.root` is not a 32-byte hex: treated as failed. */
+export class CatalogRootError extends Error {
+  override name = "CatalogRootError";
+}
+
+/** A load that did not finish within the attempt timeout: aborted and treated as failed. */
+export class CatalogTimeoutError extends Error {
+  override name = "CatalogTimeoutError";
+}
+
 /**
  * Loads the catalogue from `source` in the background and swaps it in when ready. Without a
  * source every call answers null (the routes return 503). Load errors are logged by name only.
+ *
+ * A failed load (an error, or a catalogue whose `meta.root` is not a 0x-prefixed 32-byte hex) is
+ * retried for each source on its own, indefinitely, after `catalogRetryDelay` (15 s doubling to
+ * 10 min); the routes keep answering 503 until the main source loads. A source that loaded is not
+ * loaded again. An attempt still running after `CATALOG_ATTEMPT_TIMEOUT_MS` is aborted (its
+ * fetches get an abort signal) and counts as failed. Retry and timeout timers are unref'd, so they
+ * never keep the process alive; `stop()` cancels them and aborts a load still in flight.
+ *
+ * `ready` resolves once every source's first attempt has settled, loaded or failed, so startup is
+ * never blocked on a slow or unavailable gateway; a later retry does not change it.
  *
  * `source` may list several snapshots, comma-separated: the first is the catalogue every route
  * serves; the others are only served by `entriesOf` (`/api/catalog/entries?root=`), for ballots
@@ -236,28 +285,78 @@ export function catalogStoreOf(c: BuiltCatalog | null): CatalogStore {
  */
 export function createCatalogStore(
   source: string | undefined,
-  opts: { fetch?: typeof fetch; log?: (msg: string) => void } = {},
-): CatalogStore & { ready: Promise<void> } {
+  opts: {
+    fetch?: typeof fetch;
+    log?: (msg: string) => void;
+    /** Overrides `CATALOG_RETRY` (tests). */
+    retry?: { initialMs: number; maxMs: number };
+    /** Overrides `CATALOG_ATTEMPT_TIMEOUT_MS` (tests). */
+    attemptTimeoutMs?: number;
+    /** Replaces `loadCatalog` (tests). */
+    load?: (source: string, fetchFn?: typeof fetch) => Promise<BuiltCatalog>;
+    /** Indexed chain, for each org's `chainOrgId` (default 1). */
+    chainId?: number;
+  } = {},
+): CatalogStore & { ready: Promise<void>; stop(): void } {
   const sources = (source ?? "")
     .split(",")
     .map((x) => x.trim())
     .filter(Boolean);
+  const retry = opts.retry ?? CATALOG_RETRY;
+  const attemptTimeoutMs = opts.attemptTimeoutMs ?? CATALOG_ATTEMPT_TIMEOUT_MS;
+  const load = opts.load ?? loadCatalog;
+  const baseFetch: typeof fetch = opts.fetch ?? ((input, init) => globalThis.fetch(input, init));
   const stores: CatalogStore[] = sources.map(() => catalogStoreOf(null));
-  const ready = Promise.all(
-    sources.map((src, i) =>
-      loadCatalog(src, opts.fetch)
-        .then((c) => {
-          stores[i] = catalogStoreOf(c);
-          opts.log?.(`catalogue ${i === 0 ? "loaded" : "loaded (extra)"}: ${c.orgs.length} orgs, root ${c.meta.root}`);
-        })
-        .catch((e: unknown) => {
-          opts.log?.(`catalogue ${i === 0 ? "" : "(extra) "}load failed: ${e instanceof Error ? e.name : "unknown"}`);
-        }),
-    ),
-  ).then(() => undefined);
+  const timers = new Set<ReturnType<typeof setTimeout>>();
+  const inflight = new Set<AbortController>();
+  let stopped = false;
+  const unref = (t: ReturnType<typeof setTimeout>) => (t as { unref?: () => void }).unref?.();
+
+  /** One attempt for source `i`; on failure schedules the next. Never rejects. */
+  const attempt = async (i: number, failures: number): Promise<void> => {
+    const what = i === 0 ? "catalogue" : "catalogue (extra)";
+    const ctl = new AbortController();
+    inflight.add(ctl);
+    // Settles the attempt on timeout or stop() even if the load ignores the signal.
+    const aborted = new Promise<never>((_, reject) => {
+      ctl.signal.addEventListener("abort", () => reject(ctl.signal.reason), { once: true });
+    });
+    const deadline = setTimeout(() => ctl.abort(new CatalogTimeoutError("catalogue load timed out")), attemptTimeoutMs);
+    unref(deadline);
+    const fetchFn: typeof fetch = (input, init) => baseFetch(input, { ...init, signal: ctl.signal });
+    try {
+      const c = await Promise.race([load(sources[i]!, fetchFn), aborted]);
+      if (typeof c?.meta?.root !== "string" || !HEX32_RE.test(c.meta.root)) throw new CatalogRootError("catalogue root is not a 32-byte hex");
+      if (stopped) return;
+      stores[i] = catalogStoreOf(c, opts.chainId);
+      opts.log?.(`${what} loaded: ${c.orgs.length} orgs, root ${c.meta.root}`);
+    } catch (e: unknown) {
+      if (stopped) return;
+      const n = failures + 1;
+      const delay = catalogRetryDelay(n, retry);
+      opts.log?.(`${what} load failed: ${e instanceof Error ? e.name : "unknown"}; retry ${n} in ${Math.round(delay / 1000)}s`);
+      const t = setTimeout(() => {
+        timers.delete(t);
+        void attempt(i, n);
+      }, delay);
+      unref(t);
+      timers.add(t);
+    } finally {
+      clearTimeout(deadline);
+      inflight.delete(ctl);
+    }
+  };
+  const ready = Promise.all(sources.map((_, i) => attempt(i, 0))).then(() => undefined);
   const main = () => stores[0] ?? catalogStoreOf(null);
   return {
     ready,
+    stop() {
+      stopped = true;
+      for (const t of timers) clearTimeout(t);
+      timers.clear();
+      for (const ctl of inflight) ctl.abort(new Error("catalogue store stopped"));
+      inflight.clear();
+    },
     catalog: () => main().catalog(),
     search: (q) => main().search(q),
     causes: (ids) => main().causes(ids),

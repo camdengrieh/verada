@@ -1,5 +1,6 @@
 /**
- * Giving USDC straight to one Endaoment charity, on Ethereum mainnet. The charity's deposit address
+ * Giving USDC straight to one Endaoment charity, on the app's chain (Ethereum or Base: Endaoment's
+ * OrgFundFactory has the same address on both, each with its own registry). The charity's deposit address
  * is the Endaoment OrgFundFactory's CREATE2 address for its org id, read on chain (never taken from
  * the indexer). A deployed org takes `USDC.approve(org, amount)` then `org.donate(amount)`, and only
  * while Endaoment's registry lists it as active; an org with no code yet takes
@@ -11,6 +12,7 @@
  */
 import { erc20Abi, getAddress, parseAbi, type Address, type Hex, type PublicClient } from "viem";
 import { ENDAOMENT_REGISTRY, ORG_FUND_FACTORY } from "@varada/endaoment-client";
+import { appExternal, explorerAddressUrl } from "./app-chain";
 
 export { ENDAOMENT_REGISTRY, ORG_FUND_FACTORY };
 
@@ -51,7 +53,7 @@ export async function readOrgTarget(chain: Pick<PublicClient, "readContract" | "
   const deployed = Boolean(code && code !== "0x");
   if (!deployed) return { orgId, address, deployed, active: null, idMatches: null };
   const [active, entityId] = await Promise.all([
-    chain.readContract({ address: ENDAOMENT_REGISTRY, abi: endaomentRegistryAbi, functionName: "isActiveEntity", args: [address] }),
+    chain.readContract({ address: appExternal().endaomentRegistry, abi: endaomentRegistryAbi, functionName: "isActiveEntity", args: [address] }),
     chain.readContract({ address, abi: endaomentOrgAbi, functionName: "orgId" }),
   ]);
   return { orgId, address, deployed, active, idMatches: entityId.toLowerCase() === orgId.toLowerCase() };
@@ -77,7 +79,7 @@ export function orgGiftRequest(p: { target: OrgTarget; amount: bigint; chainId: 
     : ({ address: ORG_FUND_FACTORY, abi: orgFactoryAbi, functionName: "deployOrgAndDonate", args: [p.target.orgId, p.amount], chainId: p.chainId } as const);
 }
 
-/** `etherscan.io/address/<address>` on mainnet; undefined elsewhere. */
+/** The address on the chain's explorer (Etherscan on Ethereum, Basescan on Base); undefined on a local fork. */
 export function addressUrl(chainId: number, address: string): string | undefined {
-  return chainId === 1 && /^0x[0-9a-fA-F]{40}$/.test(address) ? `https://etherscan.io/address/${address}` : undefined;
+  return explorerAddressUrl(chainId, address);
 }

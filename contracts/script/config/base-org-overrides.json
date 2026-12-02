@@ -1,0 +1,78 @@
+{
+  "chainId": 8453,
+  "causeRegistry": "0xd032aF2A81936898b8B87b65840A934bA3E1Be40",
+  "endaomentFactory": "0x10fD9348136dCea154F752fe0B6dB45Fc298A589",
+  "note": "Catalogue orgs whose Base Endaoment org id differs from the catalogue (default) org id. The owner pre-registers each catalogue cause id with the Base org id and address (CauseRegistry.addCause) before Base goes live, so a win pays the existing Base org. Source: .catalog/build-v2 stats.addresses.perChain['8453'].overrides (catalogue v2 root 0xc7c13b79...1e91).",
+  "overrides": [
+    {
+      "name": "The Nature Conservancy",
+      "causeId": "0x3ff2d6c848852de6ff480115649560c15a82555ff60b9a8d73d076db47645a10",
+      "catalogOrgId": "0x3533303234323635320000000000000000000000000000000000000000000000",
+      "baseOrgId": "0x35332d3032343236353200000000000000000000000000000000000000000000",
+      "baseOrgAddress": "0x522F0aE72d193c19E57ca411A9dEC720CF097085"
+    },
+    {
+      "name": "American Friends of The Ocean Cleanup, Foundation",
+      "causeId": "0x740ad4eb2fb4aa6fad51c3674f11cc40af3b04d2f2454db91c6605c77e0f02d2",
+      "catalogOrgId": "0x3831353133323335350000000000000000000000000000000000000000000000",
+      "baseOrgId": "0x38312d3531333233353500000000000000000000000000000000000000000000",
+      "baseOrgAddress": "0xDeB4243B59451233Ac89987fF57428bE4EEd064B"
+    },
+    {
+      "name": "TURTLE ISLAND RESTORATION NETWORK (TIRN)",
+      "causeId": "0x3e3fa928f29594fcfbfb1724c1a4ea579e0fabe89582b2108cf2240a3623e8ea",
+      "catalogOrgId": "0x3931313831383038300000000000000000000000000000000000000000000000",
+      "baseOrgId": "0x39312d3138313830383000000000000000000000000000000000000000000000",
+      "baseOrgAddress": "0xD24B914517CB77BF94c94F918911d6F50Cf94a8a"
+    },
+    {
+      "name": "Clean Air Task Force Inc.",
+      "causeId": "0x954d67f0dd67e607d70a3b5659619646f5a1ad53d13199ee65c87a434c741e7b",
+      "catalogOrgId": "0x3034333531323535300000000000000000000000000000000000000000000000",
+      "baseOrgId": "0x30342d3335313235353000000000000000000000000000000000000000000000",
+      "baseOrgAddress": "0xb8D64FD3814ee43d961e259D8d1448d9b30dE54c"
+    },
+    {
+      "name": "National Public Radio, Inc.",
+      "causeId": "0x4114b247849c26dbf3ad6592a766c4a413bacff13596084b586067170a9e011d",
+      "catalogOrgId": "0x3532303930373632350000000000000000000000000000000000000000000000",
+      "baseOrgId": "0x35322d3039303736323500000000000000000000000000000000000000000000",
+      "baseOrgAddress": "0x69D68d5118Fc6FAC79d5D1c9c1EF5515dd4aa1d2"
+    },
+    {
+      "name": "Feeding America",
+      "causeId": "0xbcea3737981b6226638b9c71d04498addd0248f7489b2e9844e952faa1fa73f7",
+      "catalogOrgId": "0x3336333637333539390000000000000000000000000000000000000000000000",
+      "baseOrgId": "0x33362d3336373335393900000000000000000000000000000000000000000000",
+      "baseOrgAddress": "0x720085702E0c21333B7deC8E7DA7ba3c82342c4f"
+    },
+    {
+      "name": "World Central Kitchen, Inc.",
+      "causeId": "0xaa484c7e2ce0b25b4f8b893290bdf61ec5ad1dd5eeee91609c7be436c78b66e4",
+      "catalogOrgId": "0x3237333532313133320000000000000000000000000000000000000000000000",
+      "baseOrgId": "0x32372d3335323131333200000000000000000000000000000000000000000000",
+      "baseOrgAddress": "0x54B85539A40e166702C584f13c50787E6Ea6Af71"
+    },
+    {
+      "name": "St. Jude Children's Research Hospital",
+      "causeId": "0x49e3df11cec490854dac51bbdc69d29a153eaf2b7954c9c3afd1f1c1b8151519",
+      "catalogOrgId": "0x3335313034343538350000000000000000000000000000000000000000000000",
+      "baseOrgId": "0x33352d3130343435383500000000000000000000000000000000000000000000",
+      "baseOrgAddress": "0x9B7791965FDacD44c857B46E62607B0fb46194a9"
+    },
+    {
+      "name": "Freedom of the Press Foundation",
+      "causeId": "0x9e8896fd1f0e1eae3f19bb81bc647f3e7c48514fed2dd588e3108a64fb90c078",
+      "catalogOrgId": "0x3436303936373237340000000000000000000000000000000000000000000000",
+      "baseOrgId": "0x34362d3039363732373400000000000000000000000000000000000000000000",
+      "baseOrgAddress": "0x0c22a1cb120F7E4570e33b3E00c739E21285a423"
+    },
+    {
+      "name": "North Shore Animal League America",
+      "causeId": "0x0d8340e9bb1a2382dd01cf590ad74f4a21aa2a8a45a1fbd7658574fb7bfdabf0",
+      "catalogOrgId": "0x3131313636363835320000000000000000000000000000000000000000000000",
+      "baseOrgId": "0x31312d3136363638353200000000000000000000000000000000000000000000",
+      "baseOrgAddress": "0x28eB1F33E3caDB51c40f9afAba4DB6d38F92E002"
+    }
+  ]
+}

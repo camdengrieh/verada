@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 // @ts-expect-error plain ESM script without types
-import { labelRedirect, NOT_FOUND_HTML, patchRuntime, relativizeHtml } from "../scripts/postexport.mjs";
+import { isWorkerRuntime, labelRedirect, NOT_FOUND_HTML, patchRuntime, relativizeHtml } from "../scripts/postexport.mjs";
 
 describe("postexport", () => {
   it("rewrites /_next/ to depth-relative paths", () => {
@@ -21,6 +21,16 @@ describe("postexport", () => {
     const out = patchRuntime('x.p="/_next/",y');
     expect(out).toContain("document.currentScript");
     expect(out).not.toContain('.p="/_next/"');
+  });
+
+  it("derives a worker chunk's public path from the worker's own URL", () => {
+    const src = 'importScripts(t.tu(t.p+t.u(r)));t.p="/_next/";';
+    expect(isWorkerRuntime(src)).toBe(true);
+    expect(isWorkerRuntime('x.p="/_next/",y')).toBe(false);
+    const expr = /\.p=(\(function[\s\S]*\}\)\(\))/.exec(patchRuntime(src))![1]!;
+    // A worker served from /bzz/<ref>/_next/static/chunks/: no document, self.location is the script.
+    const path = new Function("self", "document", `return ${expr}`)({ location: { href: "https://gw.example/bzz/abc/_next/static/chunks/varada-ballot.1.js" } }, undefined);
+    expect(path).toBe("/bzz/abc/_next/");
   });
 
   it("keeps the 404 page free of external assets", () => {

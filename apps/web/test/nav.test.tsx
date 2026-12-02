@@ -4,7 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 const segments = { value: [] as string[] | null };
 vi.mock("next/navigation", () => ({ useSelectedLayoutSegments: () => segments.value }));
 
-const { Nav, relativeRoot } = await import("@/components/nav");
+const { Nav, relativeRoot, useRel } = await import("@/components/nav");
+const { SiteRootContext } = await import("@/lib/site-root");
 
 function hrefs(selected: string[] | null): Record<string, string | null> {
   segments.value = selected;
@@ -35,5 +36,32 @@ describe("relativeRoot", () => {
     expect(relativeRoot(["(site)", "agent", "hunger", "__PAGE__"])).toBe("../../");
     expect(relativeRoot(["agent", "__DEFAULT__"])).toBe("../");
     expect(relativeRoot(undefined)).toBe("./");
+  });
+});
+
+describe("useRel", () => {
+  function Launch() {
+    const rel = useRel();
+    return <a href={rel("launch/")}>Launch a coin</a>;
+  }
+
+  it("takes the site root from the app shell inside a page, which sees no layout segments", () => {
+    // A page component gets [] from useSelectedLayoutSegments, which alone means "./": on /causes/
+    // that linked to /causes/launch/.
+    segments.value = [];
+    const { unmount } = render(
+      <SiteRootContext.Provider value="../">
+        <Launch />
+      </SiteRootContext.Provider>,
+    );
+    expect(screen.getByRole("link", { name: "Launch a coin" })).toHaveAttribute("href", "../launch/");
+    unmount();
+  });
+
+  it("falls back to the layout segments outside the shell", () => {
+    segments.value = ["causes"];
+    const { unmount } = render(<Launch />);
+    expect(screen.getByRole("link", { name: "Launch a coin" })).toHaveAttribute("href", "../launch/");
+    unmount();
   });
 });

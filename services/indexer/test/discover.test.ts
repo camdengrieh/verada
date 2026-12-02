@@ -92,6 +92,7 @@ const source = (): DiscoverSource => ({
   holders: [{ token: A, holders: 12, supply: 100n * E18 }],
   live: [{ token: C, quote: NVDA, initialPeriod: 2 }],
   liveSchedules: [{ token: C, period: 3, hasPending: true, pendingPeriod: 0, switchAt: NOW + 1_000n }],
+  liveCredits: [],
 });
 
 describe("price and change maths", () => {
@@ -132,6 +133,47 @@ describe("joinDiscover", () => {
     expect(by(B).focus).toBeNull();
     expect(by(B).raised).toBe(0n);
   });
+  it("counts a live token's credited cause share, donated or still pending, in its donation asset", () => {
+    // An ETH-donation live token (amounts in wei): 0.0788 ETH credited, nothing donated yet.
+    const E = "0x16ba4d68b6ecca3864537a817d36ac244d242ce9" as Hex;
+    const src = source();
+    src.tokens.push(tok(E, 5, { donationAsset: 1 }));
+    src.live.push({ token: E, quote: WETH, initialPeriod: 4 });
+    src.liveCredits = [
+      { token: E, causeShare: 78_800_000_000_000_000n, platform: 8_755_555_555_555_555n },
+      { token: C, causeShare: 2_000_000n, platform: 222_222n },
+    ];
+    const rows = joinDiscover(src, NOW);
+    const e = rows.find((i) => i.address === E)!;
+    expect(e).toMatchObject({ donationAsset: "eth", raised: 78_800_000_000_000_000n, platformFees: 8_755_555_555_555_555n, mode: { kind: "live" } });
+    // Weekly deposits and live credits add up; a token without either stays at zero.
+    expect(rows.find((i) => i.address === C)!.raised).toBe(11_000_000n);
+    expect(rows.find((i) => i.address === C)!.platformFees).toBe(1_222_222n);
+    expect(rows.find((i) => i.address === A)!.raised).toBe(90_000_000n);
+    expect(rows.find((i) => i.address === B)!.raised).toBe(0n);
+  });
+  it("reports each weekly token's current-epoch ballot: openable, open, voting or no ballot", () => {
+    // 45-minute epochs, ballots accepted in the last 15 minutes. NOW falls in epoch n.
+    const schedule = [{ startEpoch: 0n, startTime: 0n, length: 2_700n, votingWindow: 900n, holdWindow: 1_800n }];
+    const n = NOW / 2_700n;
+    const start = n * 2_700n;
+    const src = { ...source(), schedule, epochs: [
+      { token: A, epoch: n, prepared: true, opened: true },
+      { token: B, epoch: n, prepared: true, opened: false },
+      // An earlier epoch's row says nothing about this one.
+      { token: D, epoch: n - 1n, prepared: true, opened: true },
+    ] };
+    const trading = joinDiscover(src, start + 60n);
+    const at = (rows: typeof trading, a: Hex) => rows.find((i) => i.address === a)!.ballot;
+    expect(at(trading, A)).toEqual({ epoch: n, state: "open", votingOpensAt: start + 1_800n, endsAt: start + 2_700n });
+    expect(at(trading, B)?.state).toBe("no_ballot");
+    expect(at(trading, D)?.state).toBe("openable");
+    expect(at(trading, C)).toBeNull(); // live donation: no ballots
+    const voting = joinDiscover(src, start + 1_800n);
+    expect(at(voting, A)?.state).toBe("voting");
+    // Without a schedule the indexer cannot say which epoch is current.
+    expect(by(A).ballot).toBeNull();
+  });
   it("derives the mode and the live quote before any trade", () => {
     expect(by(A).mode).toEqual({ kind: "weekly" });
     expect(by(C).mode).toEqual({ kind: "live", period: 3, periodSeconds: 259_200 });
@@ -157,6 +199,19 @@ describe("filterAndPage", () => {
     expect(addrs({ sort: "raised" })).toEqual([A, C, D, B]);
     expect(addrs({ sort: "holders" })[0]).toBe(A);
     expect(addrs({ sort: "change" })[0]).toBe(A);
+  });
+  it("ranks raised in USD across donation assets, at the given ETH price", () => {
+    // E raised 0.0788 ETH (wei); A raised 90 USDC (6 decimals). Raw units would always put E first.
+    const E = "0x16ba4d68b6ecca3864537a817d36ac244d242ce9" as Hex;
+    const src = source();
+    src.tokens.push(tok(E, 5, { donationAsset: 1 }));
+    src.live.push({ token: E, quote: WETH, initialPeriod: 4 });
+    src.liveCredits = [{ token: E, causeShare: 78_800_000_000_000_000n, platform: 0n }];
+    const all = joinDiscover(src, NOW);
+    const top2 = (ethUsd?: number) => filterAndPage(all, { ...base, sort: "raised", ethUsd }).items.slice(0, 2).map((i) => i.address);
+    expect(top2(1_000)).toEqual([A, E]); // $78.80 < $90
+    expect(top2(3_000)).toEqual([E, A]); // $236.40 > $90
+    expect(top2()).toEqual([E, A]); // fixed reference ($2,500): $197
   });
   it("filters by mode and quote", () => {
     expect(addrs({ mode: "live" })).toEqual([C]);
@@ -221,6 +276,28 @@ describe("GET /api/discover", () => {
   it("reads tokens in bulk", async () => {
     const r = await (await mk().request(`/api/discover?tokens=${A},${C}`)).json();
     expect(r.items.map((i: { address: string }) => i.address).sort()).toEqual([A, C]);
+  });
+  it("ranks raised with the live ETH price and reports it", async () => {
+    const E = "0x16ba4d68b6ecca3864537a817d36ac244d242ce9" as Hex;
+    const src = source();
+    src.tokens.push(tok(E, 5, { donationAsset: 1 }));
+    src.live.push({ token: E, quote: WETH, initialPeriod: 4 });
+    src.liveCredits = [{ token: E, causeShare: 78_800_000_000_000_000n, platform: 0n }];
+    const at = (usd: number | null) =>
+      createApi({
+        repo: {} as Repo,
+        search: { search: async () => [] },
+        config: readApiConfig({}),
+        discover: { items: async () => joinDiscover(src, NOW) },
+        ethPrice: { current: () => (usd === null ? null : { usd, at: 0, source: "test" }) },
+        now: () => Number(NOW) * 1000,
+      });
+    const low = await (await at(1_000).request("/api/discover?sort=raised&limit=2")).json();
+    expect(low.items.map((i: { address: string }) => i.address)).toEqual([A, E]);
+    expect(low.ethUsd).toBe(1_000);
+    const none = await (await at(null).request("/api/discover?sort=raised&limit=2")).json();
+    expect(none.items.map((i: { address: string }) => i.address)).toEqual([E, A]);
+    expect(none.ethUsd).toBeNull();
   });
   it("rejects bad input", async () => {
     const app = mk();

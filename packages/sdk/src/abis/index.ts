@@ -21,3 +21,6 @@ export * from "./RotationGovernor.js";
 export * from "./ZamaVotingScheme.js";
 export * from "./IVotingScheme.js";
 export * from "./IPrivateDonationAdapter.js";
+export * from "./NoirVotingScheme.js";
+export * from "./NoirBallotChain.js";
+export * from "./TallyVerifier.js";

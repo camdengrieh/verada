@@ -14,6 +14,7 @@ import { useWalletGate } from "@/components/governance/use-wallet-gate";
 import { useAppConfig, useDeps, usePrivateRpc } from "@/components/providers";
 import { errorText, TxStatus, useTx } from "@/components/use-tx";
 import { createAccountClient } from "@/lib/account-reads";
+import { appChainOf } from "@/lib/app-chain";
 import { approveSpenderRequest, ethOrgIdOf, orgEnsName, orgGiftRequest, orgRoute, readOrgTarget, type OrgTarget } from "@/lib/org-donate";
 import { allowanceRequest, needsApproval, usdcAddress, usdcBalanceRequest } from "@/lib/vault";
 
@@ -79,7 +80,7 @@ export function DirectDonate({ org, amount, invalid }: { org: DirectOrg; amount:
             : !account
               ? { text: "Connect a wallet to donate." }
               : gate.wrongChain
-                ? { text: "Your wallet is on a different network than Varada. Switch to Ethereum mainnet to donate." }
+                ? { text: `Your wallet is on a different network than Varada. Switch to ${appChainOf(config.chainId).name} to donate.` }
                 : !funds.data
                   ? funds.error
                     ? { text: `Could not read your USDC balance: ${errorText(funds.error)}`, alert: true, retry: () => void funds.refetch() }

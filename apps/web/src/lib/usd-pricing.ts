@@ -1,5 +1,6 @@
 import { getAddress, type Address } from "viem";
-import { EXTERNAL_ADDRESSES, isOndoToken, isUsdStable, loadUsdQuotes, makeUsdQuote, pickUsdQuote, type ReadClient, type RoutingConfig, type UsdQuote } from "@varada/sdk";
+import { isOndoToken, isUsdStable, loadUsdQuotes, makeUsdQuote, pickUsdQuote, type ReadClient, type RoutingConfig, type UsdQuote } from "@varada/sdk";
+import { appChain, appExternal, isAppUsdc, routingFor } from "./app-chain";
 import { isPriceStale, usMarketSession } from "@varada/ui/components/varada/market-status";
 import { US_MARKET_EARLY_CLOSES, US_MARKET_HOLIDAYS } from "./market-calendar";
 import { describeQuoteAsset, type AppQuoteAsset } from "./quote-assets";
@@ -11,7 +12,8 @@ import { describeQuoteAsset, type AppQuoteAsset } from "./quote-assets";
  * wins when both exist, ties go to the registry. The math is in the SDK (`swap/usd.ts`).
  */
 
-export const isStableAddress = isUsdStable;
+/** A dollar stablecoin: the SDK's (Ethereum) list, plus the app chain's USDC (Base USDC). */
+export const isStableAddress = (address: string): boolean => isUsdStable(address) || isAppUsdc(address);
 
 /** USD per whole unit of a dollar stablecoin: exactly 1, with unbounded depth. */
 export function stableUsdQuote(address: string): UsdQuote {
@@ -38,8 +40,11 @@ export function registryUsdQuotes(assets: readonly AppQuoteAsset[]): Map<string,
 }
 
 /** Discovery fallback: the deepest route of existing pools to USDC (see the SDK's `loadUsdQuotes`). */
-export function loadDiscoveredUsdQuotes(client: ReadClient, assets: readonly { address: Address; decimals: number; symbol?: string }[], routing: RoutingConfig = {}): Promise<Map<string, UsdQuote>> {
-  return loadUsdQuotes(client, assets, routing);
+export async function loadDiscoveredUsdQuotes(client: ReadClient, assets: readonly { address: Address; decimals: number; symbol?: string }[], routing: RoutingConfig = {}): Promise<Map<string, UsdQuote>> {
+  // The SDK's discovery walks to Ethereum USDC only; elsewhere (Base) the registry routes are the
+  // price source and an unrouted asset shows no price rather than a wrong one.
+  if (appChain().baseId !== 1) return new Map();
+  return loadUsdQuotes(client, assets, { ...routingFor(appChain().id), ...routing });
 }
 
 /**
@@ -60,5 +65,8 @@ export function mergeUsdQuotes(wanted: readonly string[], registry: ReadonlyMap<
   return out;
 }
 
-/** Addresses the app always prices: USDC and WETH. */
-export const BASE_PRICED: readonly Address[] = [getAddress(EXTERNAL_ADDRESSES.usdc), getAddress(EXTERNAL_ADDRESSES.weth)];
+/** Addresses the app always prices: the app chain's USDC and WETH. */
+export function basePriced(): readonly Address[] {
+  const e = appExternal();
+  return [getAddress(e.usdc), getAddress(e.weth)];
+}

@@ -15,6 +15,7 @@ import { errorText, shortAddress } from "@/components/use-tx";
 import { useNowSeconds } from "@/components/governance/hooks";
 import { useWalletGate } from "@/components/governance/use-wallet-gate";
 import { createAccountClient } from "@/lib/account-reads";
+import { appChain } from "@/lib/app-chain";
 import { loadTakeovers } from "@/lib/data";
 import { formatWeight } from "@/lib/governance";
 import type { TakeoverItem, TokenSummary } from "@/lib/indexer";
@@ -155,7 +156,7 @@ function Proposal({ governor, token, proposal: p, now }: { governor: Address; to
       : !gate.connected
         ? "Connect a wallet to vote."
         : gate.wrongChain
-          ? "Switch your wallet to Ethereum mainnet to vote."
+          ? `Switch your wallet to ${appChain().name} to vote.`
           : mine.isLoading
             ? "Reading your voting weight privately…"
             : mine.error

@@ -151,12 +151,8 @@ export function TokenView({ address, token, source }: { address: Address; token:
     price: heroPrice != null ? (perQuote !== null ? formatUsdPrice(heroPrice * perQuote, approx) : formatQuotePrice(heroPrice, sym)) : null,
     priceNote: heroPrice != null && perQuote !== null && !quote?.usd ? [formatQuotePrice(heroPrice, sym), ...priceNotes].join(" · ") : undefined,
     change24h: figures?.stats.change24h ?? undefined,
-    marketCap:
-      figures?.marketCap != null
-        ? perQuote !== null
-          ? `${approx ? "~" : ""}${usdText(figures.marketCap * perQuote, true)}`
-          : `${new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 2 }).format(figures.marketCap)} ${sym}`.trim()
-        : null,
+    // Dollars only: without the quote asset's USD price the hero shows a dash, not a quote-asset figure.
+    marketCap: figures?.marketCap != null && perQuote !== null ? `${approx ? "~" : ""}${usdText(figures.marketCap * perQuote, true)}` : null,
     holders: summary.data?.holders ?? null,
     raisedUsd,
   };

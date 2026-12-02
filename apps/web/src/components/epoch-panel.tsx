@@ -27,15 +27,17 @@ import type { CatalogOrg, CauseSummary, EpochDetail, OptionSource, TokenDetail }
 import { timingOf, timingPhase } from "@/lib/epoch-timing";
 import { ballotOptions } from "@/lib/profile";
 import { causeNameOfOrg } from "@/lib/token-data";
+import { causeLabel } from "@/lib/cause-label";
+import { ballotBadge, ballotStateOf } from "@/lib/ballot-state";
 
 export function useCauses() {
   const deps = useDeps();
   return useQuery({ queryKey: ["causes"], queryFn: () => loadCauses(deps), retry: false, staleTime: 300_000 });
 }
 
-/** Registry name first, then the catalogue name (catalogue orgs reach the registry only when they win). */
-export function causeName(causes: Map<string, CauseSummary> | undefined, id: string, catalog?: Map<string, { name: string }>): string {
-  return causes?.get(id.toLowerCase())?.name ?? catalog?.get(id.toLowerCase())?.name ?? id;
+/** The charity's name (catalogue, else a registry name that is not just the id), its ENS name, else a short id. */
+export function causeName(causes: Map<string, CauseSummary> | undefined, id: string, catalog?: Map<string, { name: string; label?: string | null }>, ensParent?: string): string {
+  return causeLabel(id, { causes, catalog, ensParent });
 }
 
 export const OPTION_SOURCE_LABELS: Record<OptionSource, string> = { pinned: "Pinned", curated: "Curated", rotation: "Rotation" };
@@ -162,6 +164,12 @@ export function EpochPanel({ token, detail }: { token: Address; detail: TokenDet
   });
   const sources = shownOptionSources(frozen, options, ed);
   const makeup = frozen ? ballotMakeup(sources) : null;
+  // Can the ballot be opened, is it open, are holders voting now? (Null once the epoch ended.)
+  const ballotState =
+    view.data && timing
+      ? ballotStateOf({ prepared: frozen, opened: Boolean(ed?.poll?.opened) || (frozen && (options.length >= 2 || Boolean(ed?.ballotUnavailable))), votingOpensAt: timing.votingOpensAt, end: timing.end }, now)
+      : null;
+  const stateBadge = ed?.finalized || ed?.poll?.closed ? null : ballotBadge(ballotState);
   const names = useCatalogNames([...options, ...(ed?.winningCause ? [ed.winningCause] : [])]);
   const nameOf = (id: string) => causeName(causes.data, id, names.data);
 
@@ -235,7 +243,13 @@ export function EpochPanel({ token, detail }: { token: Address; detail: TokenDet
       <Card className="flex flex-col gap-4 p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="m-0 font-display text-2xl font-semibold">Current epoch{epoch !== undefined ? ` ${epoch}` : ""}</h2>
-          {view.data ? <Badge tone={stateTone(ed)}>{pollState(ed)}</Badge> : null}
+          {stateBadge ? (
+            <Badge tone={stateBadge.tone} dot={stateBadge.dot} title={stateBadge.title}>
+              {stateBadge.label}
+            </Badge>
+          ) : view.data ? (
+            <Badge tone={stateTone(ed)}>{pollState(ed)}</Badge>
+          ) : null}
         </div>
         {view.isLoading ? (
           <div role="status" aria-label="Loading epoch" className="flex flex-col gap-2">
@@ -314,7 +328,9 @@ export function EpochPanel({ token, detail }: { token: Address; detail: TokenDet
       ) : null}
 
       {!account ? (
-        <p className="m-0 text-sm text-ink-soft">Connect a wallet to see your voting weight and vote.</p>
+        <p className="m-0 text-sm text-ink-soft">
+          {ballotState === "openable" ? "Connect a wallet to open this epoch's ballot, then see your voting weight and vote." : "Connect a wallet to see your voting weight and vote."}
+        </p>
       ) : (
         <div className="flex flex-col gap-3">
           {mine.isLoading ? <p role="status" className="m-0 text-sm text-ink-soft">Reading your weight privately</p> : null}

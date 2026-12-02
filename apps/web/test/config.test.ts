@@ -30,8 +30,23 @@ describe("runtime config", () => {
 
   it("ignores an invalid file", () => {
     const d = envDefaults();
-    expect(mergeRuntimeConfig(d, { indexerUrls: [] })).toBe(d);
+    expect(mergeRuntimeConfig(d, { indexerUrls: ["not a url"] })).toBe(d);
     expect(mergeRuntimeConfig(d, { factoryAddress: "nope" })).toBe(d);
+  });
+
+  it("accepts an empty indexer list (chain reads only)", () => {
+    const merged = mergeRuntimeConfig(envDefaults(), { indexerUrls: [] });
+    expect(merged.indexerUrls).toEqual([]);
+  });
+
+  it("reads the site notice from config.json, collapses whitespace, caps it and lets an empty one clear it", () => {
+    const d = envDefaults();
+    expect(d.siteNotice).toBeUndefined();
+    expect(mergeRuntimeConfig(d, { siteNotice: "  Migrating\n to   Base " }).siteNotice).toBe("Migrating to Base");
+    expect(mergeRuntimeConfig(d, { siteNotice: "x".repeat(500) }).siteNotice).toHaveLength(300);
+    const withBuildNotice = { ...d, siteNotice: "from the build" };
+    expect(mergeRuntimeConfig(withBuildNotice, {}).siteNotice).toBe("from the build");
+    expect(mergeRuntimeConfig(withBuildNotice, { siteNotice: "" }).siteNotice).toBeUndefined();
   });
 
   it("loads relative to the site base and falls back on failure", async () => {

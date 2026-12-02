@@ -2,8 +2,9 @@ import type { ActivityFeedItem } from "@varada/ui/components/varada/activity-fee
 import type { ActivityTickerItem } from "@varada/ui/components/varada/activity-ticker";
 import type { CauseName } from "@varada/ui/components/varada/cause-icon";
 import type { ActivityItem } from "./indexer";
-import { donationAssetOrDefault, EXTERNAL_ADDRESSES, type UsdQuote } from "@varada/sdk";
+import { donationAssetOrDefault, type UsdQuote } from "@varada/sdk";
 import { formatDonation, formatQuoteAsUsd, formatUsdc, timeAgo, unitsToNumber } from "./format";
+import { appExternal } from "./app-chain";
 
 /** Turns indexer activity into the library's ticker and feed rows. Pure; the page supplies the lookups. */
 export interface ActivityContext {
@@ -25,7 +26,7 @@ const bigOf = (v: unknown): bigint | null =>
 /** USDC as the plain number the feed has always shown; ETH as dollars (when priced) or in ETH. */
 function giveAmount(a: ActivityItem, amount: bigint, ctx: ActivityContext): string {
   if (donationAssetOrDefault(a.data.donationAsset) === "usdc") return formatUsdc(amount);
-  return formatDonation(amount, "eth", ctx.usdOf?.(EXTERNAL_ADDRESSES.weth)?.priceUsd ?? null);
+  return formatDonation(amount, "eth", ctx.usdOf?.(appExternal().weth)?.priceUsd ?? null);
 }
 
 export function toTickerItem(a: ActivityItem, ctx: ActivityContext): ActivityTickerItem | null {

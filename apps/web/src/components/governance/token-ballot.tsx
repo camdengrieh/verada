@@ -51,6 +51,13 @@ import { timingOf } from "@/lib/epoch-timing";
 const NOTE = "m-0 rounded-xl px-3 py-2 text-sm";
 
 /** Maps the cast hook's phase onto the library dialog's steps. */
+/** The one-line privacy note of the ballot, per voting scheme. */
+export function ballotPrivacyText(scheme: "zama" | "noir" | undefined): string {
+  return scheme === "noir"
+    ? "Your choice is encrypted on this device to the poll's key. No relayer is asked; only the key holder's proven totals are published."
+    : "Your choice is encrypted on this device. Zama's relayer sees your IP and address, never the choice.";
+}
+
 function flowState(phase: ReturnType<typeof useCastBallot>["phase"]): VoteFlowState {
   switch (phase) {
     case "encrypting":
@@ -120,7 +127,7 @@ export function TokenBallot({ token, clock }: { token: TokenSummary; clock: Epoc
 
   const orgs = useCatalogOrgs(options);
   const causes = useCauseRegistry();
-  const names = { orgs: orgs.data ?? undefined, causes: causes.data };
+  const names = { orgs: orgs.data ?? undefined, causes: causes.data, ensParent: config.ensParentName };
   const nameOf = (id: string) => optionName(id, names);
 
   // Curator agents of the token's causes, and the picks they published for this ballot.
@@ -142,8 +149,8 @@ export function TokenBallot({ token, clock }: { token: TokenSummary; clock: Epoc
   }, [reports.map((r) => r.dataUpdatedAt).join(","), tokenAgents.length]);
 
   const optionData = useMemo(
-    () => toBallotOptions({ options, sources, orgs: orgs.data ?? undefined, causes: causes.data, scores, focus: td?.focus }),
-    [options, sources, orgs.data, causes.data, scores, td?.focus],
+    () => toBallotOptions({ options, sources, orgs: orgs.data ?? undefined, causes: causes.data, scores, focus: td?.focus, ensParent: config.ensParentName }),
+    [options, sources, orgs.data, causes.data, scores, td?.focus, config.ensParentName],
   );
   const sourcesUnknown = frozen && sources.some((s) => s === null);
 
@@ -237,7 +244,7 @@ export function TokenBallot({ token, clock }: { token: TokenSummary; clock: Epoc
     <span>DEVELOPMENT BUILD: this ballot is not private.</span>
   ) : (
     <span>
-      Your choice is encrypted on this device. Zama&apos;s relayer sees your IP and address, never the choice.{" "}
+      {ballotPrivacyText(config.votingScheme)}{" "}
       <button type="button" onClick={openPrivacyDetails} className="font-semibold text-primary underline underline-offset-4">
         What goes where
       </button>
@@ -436,7 +443,7 @@ export function TokenBallot({ token, clock }: { token: TokenSummary; clock: Epoc
             title="Where should this epoch's pool go?"
             meta={timing ? `Voting ends ${formatTime(timing.end)}${weightText ? ` · your weight ${weightText}` : ""}` : weightText ? `Your weight ${weightText}` : undefined}
             onVote={(o) => startVote(o.id)}
-            privacyNote="Your choice is encrypted on this device. Zama's relayer sees your IP and address, never the choice."
+            privacyNote={ballotPrivacyText(config.votingScheme)}
             disabledReason={voteBlocker ?? undefined}
             pending={ballot.phase === "encrypting" || ballot.phase === "signing"}
           />

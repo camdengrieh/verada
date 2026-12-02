@@ -1,4 +1,4 @@
-import { ENS_PARENT_NAME, EXTERNAL_ADDRESSES, coinParentName, isReservedLabel, isValidLabel, labelFromName } from "@varada/sdk";
+import { ENS_PARENT_NAME, coinParentName, isReservedLabel, isValidLabel, labelFromName } from "@varada/sdk";
 import type { LabelStatus } from "./chain-reads";
 import {
   buildMetadataDocument,
@@ -8,12 +8,15 @@ import {
   MAX_FEE_BPS,
   MAX_SNIPER_DECAY_SECONDS,
   MAX_SNIPER_START_BPS,
+  marketCapFromTick,
   MIN_FEE_BPS,
   parseLaunchInput,
+  priceFromTick,
   startTickFromMarketCap,
   type LaunchInput,
   type MetadataFields,
 } from "./launch";
+import { appExternal } from "./app-chain";
 
 /** The wizard's steps in order. */
 export const STEPS = [
@@ -26,7 +29,13 @@ export const STEPS = [
 ] as const;
 export type StepId = (typeof STEPS)[number]["id"];
 
-/** Market cap, in units of the quote asset, a new coin starts at (-230,200 ticks: the factory's reference launch). */
+/** Starting market cap of every launch, in USD. */
+export const DEFAULT_MARKET_CAP_USD = "20000";
+
+/**
+ * Starting market cap in units of the quote asset, used only when the pair has no USD price
+ * (-230,200 ticks: the factory's reference launch).
+ */
 export const DEFAULT_MARKET_CAP = "10";
 
 export interface WizardState {
@@ -36,8 +45,14 @@ export interface WizardState {
   logoRef: string | null;
   /** True while a logo upload is running. */
   logoUploading: boolean;
-  /** Start market cap in quote units, as typed. */
+  /** Start market cap in USD, as typed: the primary control. */
+  marketCapUsd: string;
+  /** Start market cap in quote units, as typed: the fallback when the pair has no USD price. */
   marketCap: string;
+  /** USD per whole unit of the chosen quote asset; undefined or null when there is none. */
+  quotePriceUsd?: number | null;
+  /** True while the USD price of the chosen quote asset is being read. */
+  quotePriceLoading?: boolean;
   /** Registry state of the label; undefined while unknown (loading, or the read failed). */
   labelStatus?: LabelStatus;
   /** The connected wallet, for a label reserved to it. */
@@ -67,7 +82,7 @@ export function initialWizardState(salt: string): WizardState {
       sniperFeeStartBps: "0",
       sniperDecaySeconds: "0",
       startTick: String(startTickFromMarketCap(Number(DEFAULT_MARKET_CAP)) ?? 0),
-      quoteAsset: EXTERNAL_ADDRESSES.weth,
+      quoteAsset: appExternal().weth,
       categories: [],
       regions: [],
       mode: "weekly",
@@ -79,6 +94,7 @@ export function initialWizardState(salt: string): WizardState {
     fields: EMPTY_METADATA_FIELDS,
     logoRef: null,
     logoUploading: false,
+    marketCapUsd: DEFAULT_MARKET_CAP_USD,
     marketCap: DEFAULT_MARKET_CAP,
   };
 }
@@ -173,12 +189,51 @@ export function marketCapError(text: string): string | undefined {
   return undefined;
 }
 
+/** A USD market cap at `priceUsd` per quote unit, or an error text. */
+export function usdMarketCapError(text: string, priceUsd: number): string | undefined {
+  const n = Number(text);
+  if (text.trim() === "" || !Number.isFinite(n) || n <= 0) return "Enter a market cap above zero";
+  if (startTickFromMarketCap(n / priceUsd) === null) return "That market cap is outside the range the factory supports";
+  return undefined;
+}
+
+/**
+ * How the start market cap is entered: in USD when the pair has a USD price, "loading" while that
+ * price is being read, in quote units when there is none (the launch is never blocked on a price).
+ */
+export function capMode(state: Pick<WizardState, "quotePriceUsd" | "quotePriceLoading">): "usd" | "quote" | "loading" {
+  const p = state.quotePriceUsd;
+  if (typeof p === "number" && Number.isFinite(p) && p > 0) return "usd";
+  return state.quotePriceLoading ? "loading" : "quote";
+}
+
+/** The start market cap in quote units: the USD figure over the pair's price, or the typed quote figure. NaN while the price loads. */
+export function quoteMarketCapOf(state: Pick<WizardState, "marketCapUsd" | "marketCap" | "quotePriceUsd" | "quotePriceLoading">): number {
+  const mode = capMode(state);
+  if (mode === "usd") return Number(state.marketCapUsd) / state.quotePriceUsd!;
+  if (mode === "quote") return Number(state.marketCap);
+  return NaN;
+}
+
+/** The whole-token start tick the cap gives (multiple of the tick spacing), or null when there is none yet or it is out of range. */
+export function startTickOf(state: Pick<WizardState, "marketCapUsd" | "marketCap" | "quotePriceUsd" | "quotePriceLoading">): number | null {
+  return startTickFromMarketCap(quoteMarketCapOf(state));
+}
+
+/** What the rounded tick actually launches at: quote units, price per token and (with a price) the USD cap. */
+export function realisedCap(tick: number, priceUsd?: number | null): { quote: number; price: number; usd: number | null } {
+  const quote = marketCapFromTick(tick);
+  const usd = typeof priceUsd === "number" && Number.isFinite(priceUsd) && priceUsd > 0 ? quote * priceUsd : null;
+  return { quote, price: priceFromTick(tick), usd };
+}
+
 export function pairErrors(state: WizardState): StepErrors {
   const errors: StepErrors = {};
   const quote = state.input.quoteAsset.trim().toLowerCase();
   if (!quote) errors.quoteAsset = "Pick a quote asset";
   else if (state.allowedQuotes && !state.allowedQuotes.some((a) => a.toLowerCase() === quote)) errors.quoteAsset = "That asset is not on the quote registry's allowlist";
-  const mc = marketCapError(state.marketCap);
+  const mode = capMode(state);
+  const mc = mode === "usd" ? usdMarketCapError(state.marketCapUsd, state.quotePriceUsd!) : mode === "quote" ? marketCapError(state.marketCap) : "Reading the USD price of the pair";
   if (mc) errors.marketCap = mc;
   return errors;
 }
@@ -207,7 +262,7 @@ export function feeErrors(state: WizardState): StepErrors {
 
 /** The input as the encoder takes it: logo reference and the start tick derived from the market cap. */
 export function toLaunchInput(state: WizardState): LaunchInput {
-  const tick = startTickFromMarketCap(Number(state.marketCap));
+  const tick = startTickOf(state);
   return { ...state.input, logoRef: state.logoRef ?? "", startTick: String(tick ?? state.input.startTick) };
 }
 

@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { LoadingScreen } from "@varada/ui/components/motion/loading-screen";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useAccount, WagmiProvider } from "wagmi";
+import { setAppChainId } from "@/lib/app-chain";
 import { loadRuntimeConfig, type AppConfig } from "@/lib/config";
 import { createDeps, type DataDeps } from "@/lib/data";
 import { effectivePrivateRpcConfig } from "@/lib/effective-rpc-config";
@@ -70,7 +71,12 @@ export function Providers({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let live = true;
-    void loadRuntimeConfig().then((c) => live && setConfig(c));
+    void loadRuntimeConfig().then((c) => {
+      if (!live) return;
+      // Modules without the React config (quote tables, pricing) read the chain from here.
+      setAppChainId(c.chainId, c.votingScheme);
+      setConfig(c);
+    });
     return () => {
       live = false;
     };
@@ -97,7 +103,11 @@ export function Providers({ children }: { children: ReactNode }) {
     if (!config) return null;
     const conn = JSON.parse(connKey) as ConnectionPrefs;
     const prefsForRpc: PrivacyPrefs = { routeIndexer: false, introSeen: false, ...conn };
-    return new PrivateRpc(effectivePrivateRpcConfig(config.privateRpc, prefsForRpc), { directMode: conn.directMode === true });
+    // A network the user chose in Connection settings is kept: no automatic failover away from it.
+    return new PrivateRpc(effectivePrivateRpcConfig(config.privateRpc, prefsForRpc), {
+      directMode: conn.directMode === true,
+      networkChosen: conn.network !== undefined,
+    });
   }, [config, connKey]);
   useEffect(() => () => rpc?.close(), [rpc]);
 

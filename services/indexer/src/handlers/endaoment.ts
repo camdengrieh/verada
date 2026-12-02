@@ -1,11 +1,12 @@
 import type { Context, Event } from "ponder:registry";
 import { endaomentEntity, orgDonation } from "ponder:schema";
-import { causeIdOfOrg } from "@varada/sdk";
+import { causeIdOfOrg, externalAddressesOf } from "@varada/sdk";
 import type { Hex } from "viem";
 import { EndaomentEntityAbi, EndaomentFactoryAbi } from "../abis";
+import { chainIdOf } from "../env";
 
-/** Endaoment OrgFundFactory (the same address on chains 1, 10 and 8453). */
-export const ENDAOMENT_ORG_FUND_FACTORY = "0x10fD9348136dCea154F752fe0B6dB45Fc298A589" as const;
+/** Endaoment OrgFundFactory of the indexed chain (the same address on chains 1, 10 and 8453). */
+export const ENDAOMENT_ORG_FUND_FACTORY = externalAddressesOf(chainIdOf(process.env)).endaomentOrgFundFactory;
 
 type Ctx = Context<"EndaomentOrg:EntityDonationReceived">;
 

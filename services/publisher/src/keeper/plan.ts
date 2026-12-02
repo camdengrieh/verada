@@ -25,6 +25,22 @@ export type Step =
 
 const none = (reason: string, terminal = false): Step => ({ type: "none", reason, terminal });
 
+/**
+ * The voting schemes this keeper tallies: the Zama scheme (Ethereum: public decryption through
+ * the relayer) and/or the Noir scheme (Base: the keeper's own tally proofs). A poll pins its
+ * scheme when it opens; polls on any other scheme are never decrypted.
+ */
+export interface TallySchemes {
+  zamaScheme?: Address;
+  noirScheme?: Address;
+}
+
+/** Whether polls on `scheme` are tallied by this keeper. */
+export function tallies(scheme: Address, ctx: TallySchemes): boolean {
+  if (scheme === zeroAddress) return false;
+  return Boolean((ctx.zamaScheme && sameAddress(scheme, ctx.zamaScheme)) || (ctx.noirScheme && sameAddress(scheme, ctx.noirScheme)));
+}
+
 /** Finalizing an epoch with ballots needs its options (org ids) as calldata. */
 export const finalizeNeedsOptions = (v: EpochView) => epochFinalizeNeedsOptions(v);
 
@@ -39,8 +55,8 @@ export const epochNeedsTally = (v: EpochView) => sdkEpochNeedsTally(v);
  * - never opened, or opened without ballots: `finalizeEpoch` (the default cause wins; reverts
  *   `NoVotes` while none is set). Such an epoch is never closed, which saves a public decryption.
  * - opened with ballots, not closed: `closeEpoch` (makes the tallies publicly decryptable).
- * - closed, tally not final: decrypt the tally and `submitTally`, if the epoch's scheme is the
- *   configured Zama scheme.
+ * - closed, tally not final: decrypt (Zama) or prove (Noir) the tally and `submitTally`, if the
+ *   epoch's scheme is one this keeper tallies ({@link TallySchemes}).
  * - closed, tally final: `finalizeEpoch`. Its `orgIds` are left empty here: the caller fills them
  *   from the ballot's `BallotPrepared` log ({@link finalizeNeedsOptions}).
  */
@@ -49,9 +65,10 @@ export function planEpoch(
   epoch: bigint,
   v: EpochView,
   tally: Tally | undefined,
-  ctx: { epochGovernor: Address; zamaScheme: Address },
+  ctx: { epochGovernor: Address } & TallySchemes,
 ): Step {
-  const step = planEpochGovernor(v, tally, ctx);
+  // The SDK planner decrypts polls of one named scheme: name the epoch's own when we tally it.
+  const step = planEpochGovernor(v, tally, { zamaScheme: tallies(v.scheme, ctx) ? v.scheme : zeroAddress });
   switch (step.type) {
     case "none":
       return none(step.reason, step.terminal);
@@ -79,7 +96,7 @@ export function planProposal(
   id: bigint,
   p: ProposalView,
   tally: Tally | undefined,
-  ctx: { takeoverGovernor: Address; zamaScheme: Address },
+  ctx: { takeoverGovernor: Address } & TallySchemes,
 ): Step {
   if (TERMINAL_PROPOSAL_STATES.includes(p.state)) return none(p.state, true);
   if (p.state === "Succeeded") return { type: "send", action: { kind: "execute", id } };
@@ -88,7 +105,7 @@ export function planProposal(
   if (p.tallied) return none("tallied");
   if (!tally) return none("tally not read");
   if (tally.isFinal) return { type: "send", action: { kind: "recordTally", id } };
-  if (p.scheme === zeroAddress || !sameAddress(p.scheme, ctx.zamaScheme)) return none("proposal scheme is not the Zama scheme");
+  if (!tallies(p.scheme, ctx)) return none("proposal scheme is not a scheme this keeper tallies");
   return { type: "decrypt", scheme: p.scheme, governor: ctx.takeoverGovernor, token: p.token, scope: id };
 }
 
@@ -112,7 +129,7 @@ export const roundNeedsOutcome = (v: RoundView) => v.status === "Closed";
  * - open, voting ended with ballots: `closeRound` (asks the scheme to reveal the winner only, or
  *   ends the round `NoChange` below `minVoters`).
  * - closed, outcome not final: decrypt the outcome and `submitOutcome`, if the round's scheme is
- *   the configured Zama scheme.
+ *   a scheme this keeper tallies.
  * - closed, outcome final: `finalizeRound` (applies the winner from the next boundary).
  */
 export function planRound(
@@ -121,7 +138,7 @@ export function planRound(
   v: RoundView,
   outcome: Outcome | undefined,
   now: bigint,
-  ctx: { rotationGovernor: Address; zamaScheme: Address },
+  ctx: { rotationGovernor: Address } & TallySchemes,
 ): Step {
   if (FINAL_ROUND_STATUSES.includes(v.status)) return none(v.status, true);
   if (v.status === "None") return none("round not prepared", true);
@@ -132,7 +149,7 @@ export function planRound(
   }
   if (!outcome) return none("outcome not read");
   if (outcome.isFinal) return { type: "send", action: { kind: "finalizeRound", token, target } };
-  if (v.scheme === zeroAddress || !sameAddress(v.scheme, ctx.zamaScheme)) return none("round scheme is not the Zama scheme");
+  if (!tallies(v.scheme, ctx)) return none("round scheme is not a scheme this keeper tallies");
   return { type: "decrypt", scheme: v.scheme, governor: ctx.rotationGovernor, token, scope: rotationPollScope(target), outcome: true };
 }
 
@@ -149,14 +166,14 @@ export const periodProposalNeedsOutcome = (p: PeriodProposalView) => p.state ===
  * - Closed, outcome not final, past `executionDeadline`: `executePeriodProposal`, which expires
  *   it, freeing the token's slot for that period and starting its cooldown.
  * - Closed, outcome not final: decrypt the winner and `submitOutcome` (scope
- *   `PollScopeLib.encode(KIND_PERIOD, id)`), if the proposal's scheme is the Zama scheme.
+ *   `PollScopeLib.encode(KIND_PERIOD, id)`), if the proposal's scheme is one this keeper tallies.
  */
 export function planPeriodProposal(
   id: bigint,
   p: PeriodProposalView,
   outcome: Outcome | undefined,
   now: bigint,
-  ctx: { rotationGovernor: Address; zamaScheme: Address },
+  ctx: { rotationGovernor: Address } & TallySchemes,
 ): Step {
   if (TERMINAL_PERIOD_STATES.includes(p.state)) return none(p.state, true);
   if (p.state === "None") return none("unknown proposal", true);
@@ -164,6 +181,6 @@ export function planPeriodProposal(
   if (p.state === "Ended") return { type: "send", action: { kind: "closePeriodProposal", id } };
   if (!outcome) return none("outcome not read");
   if (outcome.isFinal || now > p.executionDeadline) return { type: "send", action: { kind: "executePeriodProposal", id } };
-  if (p.scheme === zeroAddress || !sameAddress(p.scheme, ctx.zamaScheme)) return none("proposal scheme is not the Zama scheme");
+  if (!tallies(p.scheme, ctx)) return none("proposal scheme is not a scheme this keeper tallies");
   return { type: "decrypt", scheme: p.scheme, governor: ctx.rotationGovernor, token: p.token, scope: periodPollScope(id), outcome: true };
 }

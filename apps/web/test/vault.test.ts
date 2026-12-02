@@ -27,10 +27,11 @@ describe("parseUsdcInput", () => {
 });
 
 describe("vault requests", () => {
-  it("knows USDC on mainnet only", () => {
+  it("knows USDC on Ethereum (and its local fork) and on Base", () => {
     expect(usdcAddress(1)).toBe(USDC);
     expect(usdcAddress(31337)).toBe(USDC);
-    expect(usdcAddress(8453)).toBeNull();
+    expect(usdcAddress(8453)).toBe("0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913");
+    expect(usdcAddress(10)).toBeNull();
   });
 
   it("builds approve and donate calls that encode", () => {

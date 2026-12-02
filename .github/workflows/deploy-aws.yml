@@ -76,6 +76,8 @@ jobs:
           INDEXER_HOSTED_ZONE_NAME: ${{ vars.INDEXER_HOSTED_ZONE_NAME }}
           INDEXER_CORS_ORIGINS: ${{ vars.INDEXER_CORS_ORIGINS }}
           INDEXER_IMAGE_TAG: ${{ vars.INDEXER_IMAGE_TAG }}
+          INDEXER_CATALOG_SOURCE: ${{ vars.INDEXER_CATALOG_SOURCE }}
+          INDEXER_MEMORY_MIB: ${{ vars.INDEXER_MEMORY_MIB }}
           START_BLOCK: ${{ vars.START_BLOCK }}
           FACTORY_ADDRESS: ${{ vars.FACTORY_ADDRESS }}
           FEE_VAULT_ADDRESS: ${{ vars.FEE_VAULT_ADDRESS }}
@@ -145,6 +147,8 @@ jobs:
           add indexerHostedZoneName "$INDEXER_HOSTED_ZONE_NAME"
           add indexerCorsOrigins "$INDEXER_CORS_ORIGINS"
           add indexerImageTag "$INDEXER_IMAGE_TAG"
+          add indexerCatalogSource "$INDEXER_CATALOG_SOURCE"
+          add indexerMemoryMiB "$INDEXER_MEMORY_MIB"
           add startBlock "$START_BLOCK"
           add factoryAddress "$FACTORY_ADDRESS"
           add feeVaultAddress "$FEE_VAULT_ADDRESS"

@@ -1,0 +1,6 @@
+[package]
+name = "chain_keccak"
+type = "bin"
+authors = ["Varada"]
+
+[dependencies]

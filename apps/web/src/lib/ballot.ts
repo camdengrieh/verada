@@ -9,10 +9,13 @@
  * What leaves the browser while encrypting:
  *  - Host-chain reads the SDK needs (protocol and key versions): through the private RPC,
  *    public scope, like every other global read.
- *  - The FHE public key and CRS (tens of MB) from the relayer's key URL, and the input-proof
- *    request to the Zama relayer. These are direct HTTPS requests: the relayer sees the IP,
- *    the scheme address and the voter address (both also public in the transaction moments later),
- *    never the choice. `zamaRelayerUrl` can point at an operator proxy instead.
+ *  - The relayer requests (key URL, input proof and its polling). Zama's mainnet relayer requires
+ *    an API key a static site cannot hold, so on mainnet they go through the publisher's relayer
+ *    proxy (`zamaRelayerUrl`, by default `<publisherUrl>/api/zama-relayer`), which adds the key and
+ *    forwards no client IP. The relayer sees the scheme and voter addresses (both also public in
+ *    the transaction moments later), never the choice.
+ *  - The FHE public key and CRS (tens of MB), downloaded directly from the public object store the
+ *    key URL lists.
  */
 import { assertOption, encodeFheBallot } from "@varada/sdk";
 import type { Address, EIP1193Provider, Hex, PublicClient } from "viem";
@@ -87,16 +90,70 @@ export async function createZamaEncryptor(opts: ZamaEncryptorOptions): Promise<E
   return {
     async encryptChoice({ contractAddress, userAddress, choice }) {
       assertOption(choice);
-      const { encryptedValues, inputProof } = await sdk.encrypt({
-        values: [{ type: "euint8", value: BigInt(choice) }],
-        contractAddress,
-        userAddress,
-      });
+      let encrypted: Awaited<ReturnType<typeof sdk.encrypt>>;
+      try {
+        encrypted = await sdk.encrypt({
+          values: [{ type: "euint8", value: BigInt(choice) }],
+          contractAddress,
+          userAddress,
+        });
+      } catch (e) {
+        const message = relayerErrorMessage(e);
+        if (message) throw new Error(message, { cause: e });
+        throw e;
+      }
+      const { encryptedValues, inputProof } = encrypted;
       const handle = encryptedValues[0];
       if (!handle) throw new Error("Zama SDK returned no encrypted value");
       return { handle, inputProof };
     },
   };
+}
+
+/** Texts of an error and its causes (the SDK wraps relayer failures). */
+function errorTexts(e: unknown): string {
+  const out: string[] = [];
+  let cur: unknown = e;
+  for (let depth = 0; cur && depth < 6; depth++) {
+    if (typeof cur === "string") {
+      out.push(cur);
+      break;
+    }
+    if (typeof cur !== "object") break;
+    const o = cur as Record<string, unknown>;
+    for (const k of ["name", "message", "shortMessage", "details", "responseMessage", "status", "label"]) {
+      const v = o[k];
+      if (typeof v === "string" || typeof v === "number") out.push(`${k}=${v}`);
+    }
+    const api = o.relayerApiError as Record<string, unknown> | undefined;
+    if (api && typeof api === "object") out.push(`label=${String(api.label)}`, `message=${String(api.message)}`);
+    cur = o.cause;
+  }
+  return out.join("\n");
+}
+
+/**
+ * A readable message for a Zama relayer failure while encrypting, or undefined when the error is not
+ * the relayer's. The SDK's own texts ("Fetch https://…/v2/keyurl failed!") say little to a voter.
+ */
+export function relayerErrorMessage(e: unknown): string | undefined {
+  const t = errorTexts(e);
+  if (!t) return undefined;
+  const relayer = /relayer|keyurl|input-proof|user-decrypt|Fetch (?:GET|POST) failed|Fetch \S+ failed!/i.test(t);
+  if (!relayer) return undefined;
+  if (/relayer_not_configured|relayer proxy has no API key/i.test(t)) {
+    return "Encrypted voting is unavailable right now: the site's Zama relayer proxy is not configured. Please try again later.";
+  }
+  if (/API Key|unauthori[sz]ed|status(?:=|: )40[13]\b/i.test(t)) {
+    return "The Zama relayer refused to encrypt your ballot (it did not accept the site's API key). Please try again later.";
+  }
+  if (/rate_limited|protocol_overload|status(?:=|: )429\b/i.test(t)) {
+    return "The Zama relayer is busy. Wait a few seconds and try again.";
+  }
+  if (/Fetch (?:GET|POST) failed|Fetch \S+ failed!|relayer_unreachable|status(?:=|: )5\d\d\b|timed? ?out/i.test(t)) {
+    return "Could not reach the Zama relayer to encrypt your ballot. Check your connection and try again.";
+  }
+  return undefined;
 }
 
 /** One lazily created encryptor per (chain, relayer); a failed init is retried on the next call. */

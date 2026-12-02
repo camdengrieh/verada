@@ -158,3 +158,14 @@ describe("labelFromName", () => {
     expect(isReservedLabel("harambe")).toBe(false);
   });
 });
+
+describe("coin hostnames", () => {
+  it("opens a coin's page from <label>.coin.varada.eth on every gateway", async () => {
+    const { parseGatewayHostname } = await import("../src/ens.js");
+    expect(parseGatewayHostname("harambe-fund.coin.varada.eth.limo")).toMatchObject({ ensName: "harambe-fund.coin.varada.eth", label: "harambe-fund" });
+    expect(parseGatewayHostname("harambe-fund.coin.varada.bzz.link")?.label).toBe("harambe-fund");
+    expect(parseGatewayHostname("coin.varada.eth.limo")?.label).toBeNull();
+    expect(parseGatewayHostname("a.b.coin.varada.eth.limo")?.label).toBeNull();
+    expect(parseGatewayHostname("Bad_Label.coin.varada.eth.limo")?.label).toBeNull();
+  });
+});

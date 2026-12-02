@@ -11,6 +11,7 @@ import {
   loadEpochClock,
   loadHistory,
   loadTokenEpochs,
+  optionName,
   optionSources,
   orgCause,
   orgRegionLabel,
@@ -67,6 +68,17 @@ describe("ballot options", () => {
       // Unknown source is listed under Rotation; names fall back to the registry.
       { id: "2", org: "Registry Name", category: "other", region: "Global", source: "rotation" },
     ]);
+  });
+
+  it("names a real ballot option by its catalogue org, else its ENS name under the parent", () => {
+    // Option 0 of $MUDRA's epoch 133 ballot and its catalogue org (EIN 201887278).
+    const cause = "0x460aeefd54e0813552e28639bce4e017fc5ba25bcd28097aaf50652798b87041";
+    const named = new Map([[cause, org({ causeId: cause, orgId: "0x3230313838373237380000000000000000000000000000000000000000000000", name: "Generous Hands Inc", label: "generous-hands-inc" })]]);
+    expect(optionName(cause.toUpperCase().replace("0X", "0x"), { orgs: named, ensParent: "varada.eth" })).toBe("Generous Hands Inc");
+    // The client fills a missing name with the cause id: the ENS name wins over that hex.
+    const unnamed = new Map([[cause, org({ causeId: cause, name: cause, label: "generous-hands-inc" })]]);
+    expect(optionName(cause, { orgs: unnamed, ensParent: "varada.eth" })).toBe("generous-hands-inc.org.varada.eth");
+    expect(toBallotOptions({ options: [cause], sources: ["rotation"], orgs: unnamed, ensParent: "varada.eth" })[0]!.org).toBe("generous-hands-inc.org.varada.eth");
   });
 
   it("shortens an id while its name is unknown", () => {

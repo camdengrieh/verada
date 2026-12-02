@@ -1,6 +1,15 @@
 import type { EpochWindow, PeriodProposalState, RoundStatus } from "@varada/sdk";
 import type { Address, Hex } from "viem";
 
+/** A Uniswap `PoolKey` as viem encodes it (v3 route hops use `tickSpacing` 0 and no hook). */
+export interface PoolKeyArg {
+  currency0: Address;
+  currency1: Address;
+  fee: number;
+  tickSpacing: number;
+  hooks: Address;
+}
+
 /** `ITakeoverGovernor.State`, in enum order. */
 export const PROPOSAL_STATES = ["None", "Active", "Closing", "Defeated", "Succeeded", "Executed", "Canceled", "Expired"] as const;
 export type ProposalState = (typeof PROPOSAL_STATES)[number];
@@ -131,7 +140,19 @@ export type KeeperAction =
       curated: { catalogIndex: number; pickOrgId: Hex; pickProof: Hex[]; entryOrgId: Hex; entryProof: Hex[] }[];
       draws: { orgId: Hex; proof: Hex[] }[];
     }
+  /**
+   * `submitTally` of either scheme: Zama `cleartexts` and KMS `proof`; Noir `abi.encode(uint64[]
+   * counts)` and the final batch's tally proof.
+   */
   | { kind: "submitTally"; scheme: Address; governor: Address; token: Address; scope: bigint; cleartexts: Hex; proof: Hex }
+  /** `NoirVotingScheme.submitBatch`: a full intermediate batch of a closed poll (more remain). */
+  | { kind: "submitBatch"; scheme: Address; governor: Address; token: Address; scope: bigint; stateOut: bigint; proof: Hex }
+  /** `FeeConsolidator.syncReference`: moves a route pool's price reference toward spot. */
+  | { kind: "syncReference"; consolidator: Address; poolId: Hex; key: PoolKeyArg }
+  /** `VaradaLiveHook.retryHeld`: converts a live token's held fee for a cause once the guards pass. */
+  | { kind: "retryHeld"; hook: Address; token: Address; causeId: Hex; amount: bigint }
+  /** `LiveDonationVault.flush`: donates a live token's cause credit (deploying the org if needed). */
+  | { kind: "flushLive"; vault: Address; token: Address; causeId: Hex }
   /** `openRound(token)`: the next rotation's round, with no draws. `target` is the one planned for. */
   | { kind: "openRound"; token: Address; target: bigint }
   | { kind: "prepareRound"; token: Address; target: bigint; draws: { orgId: Hex; proof: Hex[] }[] }

@@ -13,6 +13,7 @@ import { createArkivMirrorJob, registryLogger } from "./jobs/arkiv-mirror.js";
 import { startJobs } from "./jobs/runner.js";
 import { createStampWatchJob } from "./jobs/stamp-watch.js";
 import { createTallyKeeperJob } from "./jobs/tally-keeper.js";
+import { chainFor } from "./keeper/viem-chain.js";
 import type { Job, Log } from "./jobs/types.js";
 import { createSwarmClient } from "./swarm.js";
 
@@ -70,19 +71,23 @@ const keeper = createTallyKeeperJob({
 });
 if (keeper) jobs.push(keeper);
 
+// The curator registry lives on the keeper's chain (CHAIN_ID), read through the keeper's RPC.
 const rpcUrls = config.keeper.rpcUrls;
-const curators = config.curatorRegistry && rpcUrls.length > 0 ? viemCuratorChain(rpcUrls, config.curatorRegistry) : undefined;
-if (!curators) log("info", "curator reports disabled (CURATOR_REGISTRY_ADDRESS or ETH_RPC_URL unset)");
+const curators =
+  config.curatorRegistry && rpcUrls.length > 0 ? viemCuratorChain(rpcUrls, config.curatorRegistry, chainFor(config.chainId, rpcUrls)) : undefined;
+if (!curators) log("info", "curator reports disabled (CURATOR_REGISTRY_ADDRESS or the keeper RPC unset)");
 
+// The x402 facilitator settles on Ethereum mainnet whatever CHAIN_ID is: it uses ETH_RPC_URL.
+const ethRpcUrls = config.ethRpcUrls;
 async function mainnetFacilitator() {
   const f = config.facilitator;
   if (!f.enabled) return undefined;
-  if (!f.token || !f.payTo || rpcUrls.length === 0 || (!f.oneClaw && !f.privateKey)) {
+  if (!f.token || !f.payTo || ethRpcUrls.length === 0 || (!f.oneClaw && !f.privateKey)) {
     log("warn", "X402_FACILITATOR_ENABLED needs X402_FACILITATOR_TOKEN, X402_FACILITATOR_PAY_TO, ETH_RPC_URL and a settlement key; facilitator not mounted");
     return undefined;
   }
-  const client = createPublicClient({ chain: mainnet, transport: fallback(rpcUrls.map((u) => http(u))) });
-  const signer = f.oneClaw ? oneClawSigner({ agentId: f.oneClaw.agentId, apiKey: f.oneClaw.apiKey, baseUrl: f.oneClaw.baseUrl }) : localKeySigner(f.privateKey!, rpcUrls[0]!);
+  const client = createPublicClient({ chain: mainnet, transport: fallback(ethRpcUrls.map((u) => http(u))) });
+  const signer = f.oneClaw ? oneClawSigner({ agentId: f.oneClaw.agentId, apiKey: f.oneClaw.apiKey, baseUrl: f.oneClaw.baseUrl }) : localKeySigner(f.privateKey!, ethRpcUrls[0]!);
   const sender: TxSender = { address: await signer.address(), send: (to, data) => signer.send(to, data) };
   const facilitator = createMainnetFacilitator(guardedFacilitatorSigner(client, sender, f.usdc ?? MAINNET_USDC), f.network);
   log("info", "x402 facilitator ready", { network: f.network, settler: sender.address, signer: f.oneClaw ? "1claw" : "local" });
@@ -92,7 +97,11 @@ async function mainnetFacilitator() {
 const app = createApp({ config, swarm, log, curators, facilitator: await mainnetFacilitator() });
 const stopJobs = startJobs(jobs, log);
 const server = serve({ fetch: app.fetch, port: config.port, hostname: "0.0.0.0" }, (info) => {
-  log("info", "publisher listening", { port: info.port, uploads: Boolean(swarm && s.publicGatewayUrl) });
+  log("info", "publisher listening", {
+    port: info.port,
+    uploads: Boolean(swarm && s.publicGatewayUrl),
+    zamaRelayerProxy: Boolean(config.zamaProxy.apiKey),
+  });
 });
 
 const shutdown = () => {

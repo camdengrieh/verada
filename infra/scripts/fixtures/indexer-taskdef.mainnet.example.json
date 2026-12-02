@@ -1,0 +1,167 @@
+{
+  "taskDefinition": {
+    "taskDefinitionArn": "arn:aws:ecs:eu-north-1:614091683970:task-definition/VaradadevIndexerTaskDef1A2B3C4D:5",
+    "family": "VaradadevIndexerTaskDef1A2B3C4D",
+    "revision": 5,
+    "status": "ACTIVE",
+    "taskRoleArn": "arn:aws:iam::614091683970:role/Varada-dev-Indexer-TaskDefTaskRole-EXAMPLE",
+    "executionRoleArn": "arn:aws:iam::614091683970:role/Varada-dev-Indexer-TaskDefExecutionRole-EXAMPLE",
+    "networkMode": "awsvpc",
+    "requiresCompatibilities": [
+      "FARGATE"
+    ],
+    "compatibilities": [
+      "EC2",
+      "FARGATE"
+    ],
+    "cpu": "1024",
+    "memory": "4096",
+    "runtimePlatform": {
+      "cpuArchitecture": "X86_64",
+      "operatingSystemFamily": "LINUX"
+    },
+    "requiresAttributes": [
+      {
+        "name": "ecs.capability.secrets.asm.environment-variables"
+      }
+    ],
+    "registeredAt": "2026-11-09T12:00:00.000Z",
+    "registeredBy": "arn:aws:sts::614091683970:assumed-role/example/user",
+    "containerDefinitions": [
+      {
+        "name": "indexer",
+        "image": "614091683970.dkr.ecr.eu-north-1.amazonaws.com/varada-dev-indexer:416f768-catalog",
+        "essential": true,
+        "portMappings": [
+          {
+            "containerPort": 42069,
+            "hostPort": 42069,
+            "protocol": "tcp"
+          }
+        ],
+        "entryPoint": [
+          "/bin/sh",
+          "-c"
+        ],
+        "command": [
+          "export DATABASE_URL=...; exec node_modules/.bin/ponder start"
+        ],
+        "environment": [
+          {
+            "name": "NODE_ENV",
+            "value": "production"
+          },
+          {
+            "name": "PORT",
+            "value": "42069"
+          },
+          {
+            "name": "DATABASE_NAME",
+            "value": "varada"
+          },
+          {
+            "name": "DATABASE_SCHEMA",
+            "value": "varada_416f768cat"
+          },
+          {
+            "name": "CATALOG_SOURCE",
+            "value": "/catalog"
+          },
+          {
+            "name": "CORS_ALLOWED_ORIGINS",
+            "value": "https://varada.eth.limo,*.eth.limo,https://*.bzz.link"
+          },
+          {
+            "name": "ENS_PARENT_NAME",
+            "value": "varada.eth"
+          },
+          {
+            "name": "RATE_LIMIT_RPS",
+            "value": "5"
+          },
+          {
+            "name": "TRUST_PROXY_HOPS",
+            "value": "1"
+          },
+          {
+            "name": "NODE_OPTIONS",
+            "value": "--max-old-space-size=3072"
+          },
+          {
+            "name": "START_BLOCK",
+            "value": "26359850"
+          },
+          {
+            "name": "ENDAOMENT_START_BLOCK",
+            "value": "26359850"
+          },
+          {
+            "name": "FACTORY_ADDRESS",
+            "value": "0x1111111111111111111111111111111111111111"
+          },
+          {
+            "name": "FEE_VAULT_ADDRESS",
+            "value": "0x2222222222222222222222222222222222222222"
+          },
+          {
+            "name": "EPOCH_GOVERNOR_ADDRESS",
+            "value": "0x3333333333333333333333333333333333333333"
+          },
+          {
+            "name": "VOTING_SCHEME_ADDRESS",
+            "value": "0x4444444444444444444444444444444444444444"
+          },
+          {
+            "name": "ROTATION_GOVERNOR_ADDRESS",
+            "value": "0x5555555555555555555555555555555555555555"
+          },
+          {
+            "name": "CAUSE_CATALOG_ADDRESS",
+            "value": "0x6666666666666666666666666666666666666666"
+          }
+        ],
+        "secrets": [
+          {
+            "name": "DATABASE_HOST",
+            "valueFrom": "arn:aws:secretsmanager:eu-north-1:614091683970:secret:VaradadevDataDbSecret-AbCdEf:host::"
+          },
+          {
+            "name": "DATABASE_PORT",
+            "valueFrom": "arn:aws:secretsmanager:eu-north-1:614091683970:secret:VaradadevDataDbSecret-AbCdEf:port::"
+          },
+          {
+            "name": "DATABASE_USER",
+            "valueFrom": "arn:aws:secretsmanager:eu-north-1:614091683970:secret:VaradadevDataDbSecret-AbCdEf:username::"
+          },
+          {
+            "name": "DATABASE_PASSWORD",
+            "valueFrom": "arn:aws:secretsmanager:eu-north-1:614091683970:secret:VaradadevDataDbSecret-AbCdEf:password::"
+          },
+          {
+            "name": "ETH_RPC_URL",
+            "valueFrom": "arn:aws:secretsmanager:eu-north-1:614091683970:secret:varada/dev/rpc-Rp1234"
+          }
+        ],
+        "logConfiguration": {
+          "logDriver": "awslogs",
+          "options": {
+            "awslogs-group": "Varada-dev-Indexer-Logs-EXAMPLE",
+            "awslogs-stream-prefix": "indexer",
+            "awslogs-region": "eu-north-1"
+          }
+        },
+        "healthCheck": {
+          "command": [
+            "CMD-SHELL",
+            "node -e \"fetch('http://127.0.0.1:42069/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""
+          ],
+          "interval": 30,
+          "timeout": 5,
+          "retries": 3,
+          "startPeriod": 60
+        }
+      }
+    ]
+  },
+  "tags": []
+}

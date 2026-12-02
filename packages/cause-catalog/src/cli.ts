@@ -32,7 +32,8 @@ Common:   --harvest-dir <dir> (default .catalog/harvest)  --out <dir> (default .
           --addresses-dir <dir> (default .catalog/addresses; read by build)
 verify-addresses: --batch 500 --interval-ms 250
           env: ETH_RPC_URL, OP_RPC_URL, BASE_RPC_URL (default publicnode)
-harvest:  --partitions A,B,...  --max-per-partition <n>  --interval-ms 1000
+harvest:  --partitions A,B,...,ALL (ALL: unfiltered, finds orgs with no NTEE code)
+          --max-per-partition <n>  --interval-ms 1000
           env: ENDAOMENT_API_URL (default production), ENDAOMENT_API_KEY (optional)
 build:    --overrides <file> (default packages/cause-catalog/region-overrides.json)
           --previous-labels <file> (default <out>/labels.json when present; labels are append-only)

@@ -34,9 +34,11 @@ const MIN_COVERAGE_SECONDS = 6n * 3_600n;
  *    it risks voters waiting for an opening;
  *  - `lookbackEpochs`: an epoch is only followed while it is among the last `lookbackEpochs`, so the
  *    lookback must span the tally and settle graces (after which the fallbacks and late fees apply)
- *    plus an outage margin, in time and not in epochs.
+ *    plus an outage margin, in time and not in epochs;
+ *  - `backoffMaxSeconds`: a failing tally step is retried at most this far apart, so a cap above a
+ *    quarter of `tallyGrace` leaves too few retries before the epoch falls back to the default cause.
  */
-export function checkTiming(t: KeeperTiming, cfg: { intervalSeconds: number; lookbackEpochs: number }): TimingReport {
+export function checkTiming(t: KeeperTiming, cfg: { intervalSeconds: number; lookbackEpochs: number; backoffMaxSeconds?: number }): TimingReport {
   const w = t.window;
   const trading = hasTradingPhase(w) ? w.votingOpensAt - w.start : 0n;
   const phase = epochPhase(w, t.now);
@@ -85,6 +87,12 @@ export function checkTiming(t: KeeperTiming, cfg: { intervalSeconds: number; loo
       },
     });
   }
-  const key = [w.length, w.votingWindow, w.votingOpensAt - w.start, t.tallyGrace ?? "-", t.settleGrace ?? "-", cfg.intervalSeconds, cfg.lookbackEpochs].join(":");
+  if (cfg.backoffMaxSeconds !== undefined && t.tallyGrace !== undefined && BigInt(Math.ceil(cfg.backoffMaxSeconds)) * 4n > t.tallyGrace) {
+    warnings.push({
+      msg: "KEEPER_BACKOFF_MAX_SECONDS is more than a quarter of tallyGrace: a poll whose tally keeps failing transiently gets few retries before the epoch falls back to the default cause",
+      data: { backoffMaxSeconds: cfg.backoffMaxSeconds, tallyGraceSeconds: Number(t.tallyGrace), recommendedMaxSeconds: Math.max(60, Number(t.tallyGrace / 4n)) },
+    });
+  }
+  const key = [w.length, w.votingWindow, w.votingOpensAt - w.start, t.tallyGrace ?? "-", t.settleGrace ?? "-", cfg.intervalSeconds, cfg.lookbackEpochs, cfg.backoffMaxSeconds ?? "-"].join(":");
   return { summary, key, warnings };
 }

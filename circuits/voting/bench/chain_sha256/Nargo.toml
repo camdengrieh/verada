@@ -1,0 +1,6 @@
+[package]
+name = "chain_sha256"
+type = "bin"
+authors = ["Varada"]
+
+[dependencies]

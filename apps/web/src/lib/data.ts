@@ -13,7 +13,10 @@ import {
 } from "./chain-reads";
 import type { AppConfig } from "./config";
 import { IndexerClient, type CauseSummary, type EpochDetail, type TakeoverItem, type TokenDetail, type TokenSummary } from "./indexer";
-import { PRIVATE_RPC_TIMEOUT_MS, type PrivateRpc } from "./private-rpc";
+import type { PrivateRpc } from "./private-rpc";
+
+/** Budget for an indexer request through the anon network (worker start included) before it is retried directly. */
+export const ROUTED_INDEXER_TIMEOUT_MS = 20_000;
 
 export type Source = "indexer" | "chain";
 export interface Sourced<T> {
@@ -33,10 +36,35 @@ export interface DataDeps {
 export function createDeps(cfg: AppConfig, rpc: PrivateRpc, routeIndexer: () => boolean = () => false): DataDeps {
   let client: PublicClient | undefined;
   const publicAnon = rpc.fetchFor({ kind: "public" });
+  // Indexer requests carry no wallet address (docs/PRIVACY.md), so routing them through the anon
+  // network only hides the user's IP from Varada. It must never strand the app: while the network is
+  // failed, or direct mode is on, they go direct, and a routed request that fails is retried directly
+  // once. `rpc.indexerDirectFallback` tells the privacy panel when that is happening.
+  const viaMixnet = () => {
+    if (!routeIndexer() || rpc.directMode) return false;
+    const state = rpc.getStatus().state;
+    return state !== "failed" && state !== "direct";
+  };
   return {
     indexer: new IndexerClient(cfg.indexerUrls, {
-      fetchImpl: (input, init) => (routeIndexer() ? publicAnon(input, init) : fetch(input, init)),
-      timeoutMs: () => (routeIndexer() ? PRIVATE_RPC_TIMEOUT_MS : 8000),
+      fetchImpl: async (input, init) => {
+        if (!viaMixnet()) {
+          rpc.noteIndexerDirect(routeIndexer());
+          return fetch(input, init);
+        }
+        try {
+          const res = await publicAnon(input, init);
+          rpc.noteIndexerDirect(false);
+          return res;
+        } catch (e) {
+          // The caller gave up (timeout/navigation): do not send a second request on its behalf.
+          if (init?.signal?.aborted) throw e;
+          rpc.noteIndexerDirect(true);
+          return fetch(input, init);
+        }
+      },
+      // Through the network a request may wait for the worker to start; direct answers are quick.
+      timeoutMs: () => (viaMixnet() ? ROUTED_INDEXER_TIMEOUT_MS : 8000),
     }),
     chain: () => (client ??= createChainClient(rpc)),
   };

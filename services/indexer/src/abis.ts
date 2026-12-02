@@ -12,6 +12,7 @@ export {
   donationDistributorAbi as DonationDistributorAbi,
   tokenProfileRegistryAbi as TokenProfileRegistryAbi,
   zamaVotingSchemeAbi as ZamaVotingSchemeAbi,
+  noirVotingSchemeAbi as NoirVotingSchemeAbi,
   takeoverGovernorAbi as TakeoverGovernorAbi,
   varadaLiveHookAbi as VaradaLiveHookAbi,
   liveDonationVaultAbi as LiveDonationVaultAbi,

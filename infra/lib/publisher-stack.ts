@@ -139,11 +139,11 @@ export class PublisherStack extends cdk.Stack {
       if (f.oneClawBaseUrl) environment.ONECLAW_BASE_URL = f.oneClawBaseUrl;
     }
 
-    // The relayer API key and facilitator fields are referenced only when their feature is on, so
-    // existing secrets keep working.
+    // The relayer API key (keeper or browser relayer proxy) and facilitator fields are referenced
+    // only when their feature is on, so existing secrets keep working.
     const fields: Record<string, string> = {
       ...PUBLISHER_SECRET_FIELDS,
-      ...(pub.keeperEnabled ? PUBLISHER_KEEPER_SECRET_FIELDS : {}),
+      ...(pub.keeperEnabled || pub.zamaRelayerProxyEnabled ? PUBLISHER_KEEPER_SECRET_FIELDS : {}),
       ...(f.enabled ? PUBLISHER_FACILITATOR_SECRET_FIELDS : {}),
     };
     const secrets = Object.fromEntries(

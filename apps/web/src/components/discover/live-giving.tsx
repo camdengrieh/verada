@@ -57,12 +57,12 @@ export function splitTicker<T extends { kind: string }>(rows: readonly T[]): { m
 }
 
 /** Total raised next to the latest donations. */
-export function LiveGiving({ live, stats, statsLoading, assets }: { live: LiveActivity; stats: Stats | undefined; statsLoading: boolean; assets: readonly AppQuoteAsset[] }) {
+export function LiveGiving({ live, stats, statsLoading, assets, ethUsd = null }: { live: LiveActivity; stats: Stats | undefined; statsLoading: boolean; assets: readonly AppQuoteAsset[]; ethUsd?: number | null }) {
   const rel = useRel();
   const { items, fresh, loading } = live;
   const now = useNow(30_000);
   const ctx = useActivityContext(items, assets, now ? Math.floor(now.getTime() / 1000) : 0);
-  const totals = platformTotals(stats);
+  const totals = platformTotals(stats, ethUsd);
   const feed = useMemo(() => items.map((i) => toFeedItem(i, ctx, fresh.has(i.id))).filter((r): r is NonNullable<typeof r> => r !== null).slice(0, 8), [items, ctx, fresh]);
   const latest = feed[0];
   return (
@@ -70,7 +70,7 @@ export function LiveGiving({ live, stats, statsLoading, assets }: { live: LiveAc
       <h2 id="live-giving" className="sr-only">
         Giving so far
       </h2>
-      {totals ? (
+      {totals && totals.raisedUsd !== null ? (
         <RaisedCounter
           value={totals.raisedUsd}
           label="Raised for causes"
@@ -80,7 +80,7 @@ export function LiveGiving({ live, stats, statsLoading, assets }: { live: LiveAc
         />
       ) : (
         <div className="rounded-[24px] border border-line bg-card p-6" aria-busy={statsLoading}>
-          <p className="m-0 text-sm text-ink-muted">{statsLoading ? "Loading the total raised" : "The total raised is unavailable while the indexer is unreachable."}</p>
+          <p className="m-0 text-sm text-ink-muted">{statsLoading ? "Loading the total raised" : totals ? "The total raised is unavailable until the ETH price loads." : "The total raised is unavailable while the indexer is unreachable."}</p>
           {statsLoading ? <Skeleton className="mt-3 h-10 w-40" /> : null}
         </div>
       )}

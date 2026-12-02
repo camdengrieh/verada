@@ -207,12 +207,12 @@ suite("market repo on a real Postgres engine", () => {
 
   describe("market", () => {
     it("joins the pool side with the quote decimals", async () => {
-      expect(await repo.market(FULL)).toEqual({ quote: QUOTE, quoteDecimals: 18, tokenIsCurrency0: true });
+      expect(await repo.market(FULL)).toEqual({ quote: QUOTE, quoteDecimals: 18, tokenIsCurrency0: true, launchSqrtPriceX96: null });
     });
 
     it("has no decimals for a quote asset that is not registered", async () => {
-      await r.db.insert(tokenMarket).values({ token: OTHER, pool: POOL, quote: hex(0x999), tokenIsCurrency0: false });
-      expect(await repo.market(OTHER)).toEqual({ quote: hex(0x999), quoteDecimals: null, tokenIsCurrency0: false });
+      await r.db.insert(tokenMarket).values({ token: OTHER, pool: POOL, quote: hex(0x999), tokenIsCurrency0: false, launchSqrtPriceX96: 2n ** 96n });
+      expect(await repo.market(OTHER)).toEqual({ quote: hex(0x999), quoteDecimals: null, tokenIsCurrency0: false, launchSqrtPriceX96: 2n ** 96n });
     });
 
     it("matches an upper-case address", async () => {

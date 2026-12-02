@@ -1,5 +1,6 @@
 import type { Address, PublicClient } from "viem";
 import { quoteRoute, quoteTrade, type RouteQuote, type RoutingConfig, type SwapAsset, type TradeQuote, type TradeSide, type VaradaMarketToken } from "@varada/sdk";
+import { appChain, routingFor } from "../app-chain";
 import { usMarketSession, type ImpactStepLike } from "./calendar";
 import { parseAmount, slippageToBps } from "./amounts";
 
@@ -41,7 +42,8 @@ export async function requestTradeQuote(clients: TradeClients, req: TradeQuoteRe
     clients.chain,
     { token: req.token, side: req.side, asset: req.asset, amount, slippageBps: slippageToBps(req.slippagePct) },
     {
-      routing: req.routing,
+      // The app chain's swap environment and hubs (Base: its PoolManager, quoter, router), with the caller's extras on top.
+      routing: { ...routingFor(appChain().id), ...req.routing },
       compliance: {
         account: clients.account,
         accountClient: clients.accountClient,

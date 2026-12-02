@@ -1,10 +1,12 @@
 import { db } from "ponder:api";
 import * as rawSchema from "ponder:schema";
-import { eq, gte, sql } from "ponder";
+import { asc, eq, gte, sql } from "ponder";
+import type { EpochSegment } from "@varada/sdk";
+import { currentEpochOf } from "./timing";
 import { joinDiscover, type DiscoverItem, type DiscoverRepo } from "./discover";
 
 const { default: _interop, ...schema } = rawSchema as typeof rawSchema & { default?: unknown };
-const { token, feeTotal, tokenMarket, quoteAsset, tradeStat, tradeHour, holderStat, liveToken, liveSchedule } = schema;
+const { token, feeTotal, tokenMarket, quoteAsset, tradeStat, tradeHour, holderStat, liveToken, liveSchedule, liveCauseTotal, epoch, epochSchedule } = schema;
 
 const HOUR = 3_600n;
 const DAY = 86_400n;
@@ -15,7 +17,19 @@ export function createDiscoverRepo(ttlMs = 5_000, now: () => number = Date.now):
   async function load(): Promise<DiscoverItem[]> {
     const nowSec = BigInt(Math.floor(now() / 1000));
     const since = nowSec - (nowSec % HOUR) - DAY + HOUR;
-    const [tokens, fees, markets, quoteDecimals, stats, hours, flows, holders, live, liveSchedules] = await Promise.all([
+    // The current epoch's rows only (one per token at most), for each weekly token's ballot state.
+    const schedule = (await db
+      .select({
+        startEpoch: epochSchedule.startEpoch,
+        startTime: epochSchedule.startTime,
+        length: epochSchedule.length,
+        votingWindow: epochSchedule.votingWindow,
+        holdWindow: epochSchedule.holdWindow,
+      })
+      .from(epochSchedule)
+      .orderBy(asc(epochSchedule.startEpoch))) as EpochSegment[];
+    const current = currentEpochOf(schedule, nowSec);
+    const [tokens, fees, markets, quoteDecimals, stats, hours, flows, holders, live, liveSchedules, liveCredits, epochs] = await Promise.all([
       db.select().from(token).where(eq(token.suppressed, false)),
       db.select().from(feeTotal),
       db.select().from(tokenMarket),
@@ -33,6 +47,17 @@ export function createDiscoverRepo(ttlMs = 5_000, now: () => number = Date.now):
       db.select().from(holderStat),
       db.select().from(liveToken),
       db.select().from(liveSchedule),
+      db
+        .select({
+          token: liveCauseTotal.token,
+          causeShare: sql<string>`coalesce(sum(${liveCauseTotal.causeShare}), 0)`,
+          platform: sql<string>`coalesce(sum(${liveCauseTotal.platform}), 0)`,
+        })
+        .from(liveCauseTotal)
+        .groupBy(liveCauseTotal.token),
+      current === null
+        ? Promise.resolve([])
+        : db.select({ token: epoch.token, epoch: epoch.epoch, prepared: epoch.prepared, opened: epoch.opened }).from(epoch).where(eq(epoch.epoch, current)),
     ]);
     return joinDiscover({
       tokens,
@@ -45,6 +70,13 @@ export function createDiscoverRepo(ttlMs = 5_000, now: () => number = Date.now):
       holders,
       live,
       liveSchedules,
+      liveCredits: liveCredits.map((c: { token: `0x${string}`; causeShare: string; platform: string }) => ({
+        token: c.token,
+        causeShare: BigInt(c.causeShare),
+        platform: BigInt(c.platform),
+      })),
+      schedule,
+      epochs,
     }, nowSec);
   }
   return {

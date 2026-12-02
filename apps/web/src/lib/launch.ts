@@ -5,7 +5,6 @@ import {
   categoryMaskOf,
   DEFAULT_DONATION_ASSET,
   DONATION_ASSET_ENUM,
-  EXTERNAL_ADDRESSES,
   parseDonationAmount,
   type DonationAsset,
   isValidLabel,
@@ -14,6 +13,7 @@ import {
   swarmReferenceToBytes32,
 } from "@varada/sdk";
 import type { TokenMetadataDocument } from "./publisher";
+import { appExternal } from "./app-chain";
 
 // Fee bounds mirror the contract constants MIN_FEE_BPS / MAX_FEE_BPS.
 export const MIN_FEE_BPS = 100;
@@ -175,7 +175,7 @@ export function parseLaunchInput(input: LaunchInput): ParseResult {
   if (typeof startTick === "string") return { ok: false, error: startTick };
   if (startTick % TICK_SPACING !== 0) return { ok: false, error: `Start tick must be a multiple of ${TICK_SPACING}` };
 
-  const quote = input.quoteAsset.trim() === "" ? EXTERNAL_ADDRESSES.weth : input.quoteAsset.trim();
+  const quote = input.quoteAsset.trim() === "" ? appExternal().weth : input.quoteAsset.trim();
   if (!isAddress(quote, { strict: false })) return { ok: false, error: "Quote asset must be an address" };
 
   let categoryMask: bigint;

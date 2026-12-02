@@ -8,6 +8,7 @@ import {
   type DonationRow,
   type EpochRow,
   type FeeTotalRow,
+  type BallotRow,
   type PollRow,
   type Repo,
   type BallotSizeSettings,
@@ -100,6 +101,22 @@ export const shortSchedule: EpochSegment[] = [
     holdWindow: 45n * MIN,
   }),
 ];
+
+/** Noir-style ballots of poll (GOV, T1, 2), in chain order. */
+export const ballots: (BallotRow & { governor: `0x${string}`; token: `0x${string}`; scope: bigint })[] = [0, 1, 2].map((i) => ({
+  governor: GOV,
+  token: T1,
+  scope: 2n,
+  ballotRef: `0x${(i + 1).toString(16).padStart(64, "0")}` as `0x${string}`,
+  voter: i === 0 ? T2 : (`0x${(0xb0 + i).toString(16).padStart(40, "0")}` as `0x${string}`),
+  weight: i === 0 ? 40n : 1n,
+  castAt: 2150n + BigInt(i),
+  txHash: `0x${"ab".repeat(32)}` as `0x${string}`,
+  index: i,
+  ex: 11n + 10n * BigInt(i),
+  ey: 12n + 10n * BigInt(i),
+  c: 13n + 10n * BigInt(i),
+}));
 
 export const polls: PollRow[] = [
   {
@@ -402,6 +419,12 @@ export function fixtureRepo(
     async getPoll(governor, token, scope) {
       return polls.find((p) => p.governor === governor && p.token === token && p.scope === scope) ?? null;
     },
+    async listBallots(governor, token, scope, offset, limit) {
+      return ballots
+        .filter((b) => b.governor === governor && b.token === token && b.scope === scope)
+        .map(({ governor: _g, token: _t, scope: _s, ...b }) => b)
+        .slice(offset, offset + limit);
+    },
     async stats() {
       return {
         tokens: tokens.length,
@@ -413,6 +436,7 @@ export function fixtureRepo(
         liveCauseShare: 4_500_000n,
         liveDonatedUsdc: 4_000_000n,
         liveDonations: 3,
+        eth: { platformFees: 0n, causeFees: 0n, donated: 0n, liveCauseShare: 78_839_280_000_000_000n, liveDonated: 0n },
         votes: 2,
         epochsFinalized: 3,
         causes: 1,

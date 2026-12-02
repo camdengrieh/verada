@@ -1,11 +1,11 @@
 "use client";
-import { EXTERNAL_ADDRESSES } from "@varada/sdk";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { PullToRefresh } from "@varada/ui/components/mobile/pull-to-refresh";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@varada/ui/components/ui/tabs";
 import { useAppConfig } from "@/components/providers";
 import { stocksTabEmpty, TABS, TAB_LABELS, type DiscoverState, type DiscoverTab } from "@/lib/discover";
+import { serverEthUsd } from "@/lib/platform-stats";
 import { errorText } from "@/components/use-tx";
 import { useQuoteAssets } from "@/lib/use-quote-assets";
 import { useUsdQuotes } from "@/hooks/use-usd-quotes";
@@ -14,10 +14,15 @@ import { HomeHero } from "./hero";
 import { useDiscoverList, useDiscoverState, useLiveActivity, useNow, usePlatformStats, useRel, useTokenLogo } from "./hooks";
 import { LiveActivityFeed } from "./live-activity";
 import { LiveGiving, LiveTicker } from "./live-giving";
+import { AgentReports } from "./agent-reports";
+import { FeaturedCoins } from "./featured-coins";
+import { HomeCauses } from "./home-causes";
+import { SectionBoundary } from "./home-sections";
 import { CadenceFilter, CauseChooser, PairsPanel } from "./panels";
 import { ResultsEmpty, ResultsError, ResultsSkeleton, TokenResults, useResultsView, ViewToggle } from "./token-results";
 import { EmptyState } from "@varada/ui/components/data/empty-state";
 import { Coins } from "@varada/ui/components/ui/icons";
+import { appExternal } from "@/lib/app-chain";
 
 /** True below 768px, after mount. */
 function useIsMobile(): boolean {
@@ -40,7 +45,14 @@ const TAB_HINT: Record<DiscoverTab, string> = {
   live: "Every swap donates straight away; the charity rotates on a schedule.",
 };
 
-/** Home: hero with live totals, discovery tabs and filters, the coin list, and live giving. */
+/** Desktop: pages loaded by scrolling before the list asks for the button, so the sections below stay reachable. */
+const AUTO_PAGES = 2;
+
+/**
+ * Home: hero with live totals, featured coins, the coin list with its tabs and filters, charities
+ * and causes, the curator agents' latest reports, and live giving. Each section below the hero
+ * reads its own data and sits in its own error boundary, so one failing source leaves the rest up.
+ */
 export function DiscoverPage() {
   const config = useAppConfig();
   const rel = useRel();
@@ -67,7 +79,9 @@ export function DiscoverPage() {
   const filtered = Boolean(state.q || state.pair || state.category || state.region || state.mode || state.cadence || state.tab === "stocks" || state.tab === "live" || state.tab === "cause");
   const nowSeconds = now ? Math.floor(now.getTime() / 1000) : 0;
   const href = useCallback((path: string) => rel(path), [rel]);
-  const ctx = useMemo(() => ({ parent: config.ensParentName, assets: quotes.assets, logo, usd: usd.quoteFor, ethUsd: usd.quoteFor(EXTERNAL_ADDRESSES.weth)?.priceUsd ?? null }), [config.ensParentName, quotes.assets, logo, usd.quoteFor]);
+  // The pools' WETH price first; the indexer's feed (`/api/stats` `ethUsd`) while that has not loaded.
+  const ethUsd = usd.quoteFor(appExternal().weth)?.priceUsd ?? serverEthUsd(stats.data);
+  const ctx = useMemo(() => ({ parent: config.ensParentName, assets: quotes.assets, logo, usd: usd.quoteFor, ethUsd }), [config.ensParentName, quotes.assets, logo, usd.quoteFor, ethUsd]);
 
   const refresh = useCallback(async () => {
     await Promise.all([list.refetch(), stats.refetch()]);
@@ -94,22 +108,28 @@ export function DiscoverPage() {
         loadingMore={list.isFetchingNextPage}
         onLoadMore={() => void list.fetchNextPage()}
         scrollRoot={mobile ? scroller : null}
+        autoLoad={mobile || pages.length < AUTO_PAGES}
       />
     );
   })();
 
   return (
-    <div className="flex flex-col gap-8">
+    <div className="flex flex-col gap-10">
       <LiveTicker live={live} assets={quotes.assets} />
-      <HomeHero stats={stats.data} />
+      <HomeHero stats={stats.data} ethUsd={ethUsd} />
+
+      <SectionBoundary name="Featured coins">
+        <FeaturedCoins ctx={ctx} />
+      </SectionBoundary>
 
       <section id="coins" aria-labelledby="coins-title" className="flex scroll-mt-24 flex-col gap-4">
         <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
+          <div className="flex flex-col gap-1">
+            <span className="kicker">Coins</span>
             <h2 id="coins-title" className="m-0 font-display text-3xl font-semibold">
               Discover coins
             </h2>
-            <p className="m-0 mt-1 text-sm text-ink-soft" aria-live="polite">
+            <p className="m-0 text-sm text-ink-soft" aria-live="polite">
               {TAB_HINT[state.tab]}
               {total !== null && source === "market" ? ` ${total.toLocaleString("en-US")} ${total === 1 ? "coin" : "coins"}.` : ""}
             </p>
@@ -149,8 +169,18 @@ export function DiscoverPage() {
         </Tabs>
       </section>
 
-      <LiveGiving live={live} stats={stats.data} statsLoading={stats.isLoading} assets={quotes.assets} />
-      <LiveActivityFeed live={live} />
+      <SectionBoundary name="Charities and causes">
+        <HomeCauses ethUsd={ethUsd} />
+      </SectionBoundary>
+
+      <SectionBoundary name="Curator reports">
+        <AgentReports />
+      </SectionBoundary>
+
+      <SectionBoundary name="Live giving">
+        <LiveGiving live={live} stats={stats.data} statsLoading={stats.isLoading} assets={quotes.assets} ethUsd={ethUsd} />
+        <LiveActivityFeed live={live} />
+      </SectionBoundary>
     </div>
   );
 }

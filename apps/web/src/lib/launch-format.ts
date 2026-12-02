@@ -37,3 +37,16 @@ export function formatDuration(seconds: number): string {
 export function formatCount(n: number): string {
   return new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(n);
 }
+
+/** Whole dollars with separators: "$19,842". */
+export function formatUsdWhole(n: number): string {
+  if (!Number.isFinite(n)) return "n/a";
+  return `$${Math.round(n).toLocaleString("en-US")}`;
+}
+
+/** A USD price per unit: "$2,500", "$1.25", "$0.0412". */
+export function formatUsdPrice(n: number): string {
+  if (!Number.isFinite(n)) return "n/a";
+  if (n >= 1) return `$${n.toLocaleString("en-US", { maximumFractionDigits: n >= 1000 ? 0 : 2 })}`;
+  return `$${n.toPrecision(3).replace(/\.?0+$/, "")}`;
+}

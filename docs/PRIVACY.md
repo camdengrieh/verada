@@ -62,8 +62,16 @@ For Nox, set `"network": "nox"`. For Tor, set `"network": "tor-js"` and give a `
 
 Nox's specifier contract lives on Sepolia (Hisoka has not published a mainnet one yet), so for Nox
 the bootstrap read goes to a public Sepolia RPC (`bootstrapRpcUrl` overrides the built-in list),
-while the anonymized reads themselves still go to the mainnet RPCs above. The app refuses to start
-a worker when the bootstrap RPC serves a different chain than the specifier's.
+while the anonymized reads themselves still go to the app chain's RPCs above. The app refuses to
+start a worker when the bootstrap RPC serves a different chain than the specifier's.
+
+**On Base** (`chainId: 8453`, or `NEXT_PUBLIC_CHAIN_ID=8453` at build time) the anonymized reads go
+to Base RPCs: by default `https://mainnet.base.org`, `https://base-rpc.publicnode.com` and
+`https://base.drpc.org` behind any `rpcUrl`/`rpcUrls` you set. The Nym and Tor specifiers still live
+on Ethereum, so their one direct bootstrap read goes to Ethereum's public RPCs (not to the Base
+list, which would serve the wrong chain); `bootstrapRpcUrl` overrides it as before. Those Base
+endpoints answered `eth_chainId` directly when chosen (2026-11-23); whether each also accepts Nym
+exits has not been measured yet, which is why there are three.
 
 ### Measured cost
 
@@ -86,6 +94,10 @@ Measured in headless Chrome on 2026-11-07 through Nox (`pnpm --filter @varada/we
   then. The Nox testnet has few tunnel exits today. While it is down, account reads fail closed by
   design and the user can load public data directly. `workerConfig: { "tls": "preferred" }` would
   fall back to plaintext at the exit, which lets the exit read the request, so it is not the default.
+- A worker that started but whose reads fail (rejected, or no answer within 40 s) is reported as
+  failed after three consecutive failures, so Retry and the direct opt-in for public data appear.
+- Nox fails over once per page load to Nym when that happens, unless the user chose the network in
+  Connection settings. If Nym does not connect either, the status stays failed.
 
 ### Verified end to end (headless Chrome, 2026-11-07)
 
@@ -116,13 +128,15 @@ goes through `createAccountClient`. Transactions go through the wallet's RPC (se
   transaction and the user's IP. Users who want this hidden should set a private or
   Tor-routed RPC in their wallet.
 - **On-chain data is public.** anon-rpc hides who is asking, not what is on-chain. A ballot's
-  voter and weight are public; the choice is encrypted (Zama FHEVM through `IVotingScheme`) and
-  only per-option totals are ever decrypted. With very few voters the totals can still reveal a
-  choice.
-- **The Zama relayer.** Encrypting a ballot fetches the FHE public key and an input proof from
-  Zama's relayer directly (the SDK has no fetch hook, so this cannot go through anon-rpc). The
-  relayer sees the IP, the scheme address and the voter address, never the choice. Operators can
-  put a proxy in front with `zamaRelayerUrl`.
+  voter and weight are public; the choice is encrypted (Zama FHEVM on Ethereum, the Noir scheme on
+  Base, both through `IVotingScheme`) and only per-option totals are ever published. With very few
+  voters the totals can still reveal a choice.
+- **The Zama relayer (Ethereum only).** Encrypting a ballot fetches the FHE public key and an
+  input proof from Zama's relayer directly (the SDK has no fetch hook, so this cannot go through
+  anon-rpc). The relayer sees the IP, the scheme address and the voter address, never the choice.
+  Operators can put a proxy in front with `zamaRelayerUrl`. A Base build never contacts it.
+- **The Noir decryptor key holder (Base).** See [Ballots on Base](#ballots-on-base-noir) below: the
+  holder of the poll's key can read individual choices.
 - **The bootstrap read.** A few direct calls read the specifier contract (on Sepolia for Nox,
   mainnet for Nym and Tor), and the worker bundle is downloaded from the specifier's resolver.
   These reveal only that this IP is starting an anon-rpc worker.
@@ -137,6 +151,60 @@ goes through `createAccountClient`. Transactions go through the wallet's RPC (se
   The indexer sees the IP and which token pages were viewed while serving the request, but never
   a wallet address, and it keeps no access logs. Users can
   turn on "Also route Varada API requests" to hide their IP from Varada as well.
+
+- **When the anon network is down, Varada API requests go direct.** Indexer and catalogue requests never carry a wallet address, so while the private RPC is failed (or direct mode is on) they are sent directly, and a routed request that fails is retried directly once. The privacy panel says so while it happens ("Varada API requests are loading directly while … is unavailable"). Chain reads are unaffected: account-scoped reads still fail closed.
+
+### Ballots on Base (Noir)
+
+On Base the governors use `NoirVotingScheme` (design: `docs/design/noir-voting-scheme.md`). The
+deployment record decides the scheme (`contracts/deployments/8453.json` carries the Noir fields;
+`votingScheme` in `config.json` overrides), so Ethereum keeps Zama unchanged.
+
+What happens when a holder votes on Base (`src/lib/vote-adapter.ts` `noirVoteAdapter`,
+`src/lib/noir/`):
+
+1. Two reads, through the private RPC under the voter's own isolation key (account scope, so they
+   fail closed): the poll id and the key the poll pinned when it opened (`tallyCursor(...).keyId`,
+   then `keys(keyId)`). The app recomputes the poll id from public values
+   (`keccak256(chainid, scheme, governor, token, scope) mod r`) and refuses to vote if the chain
+   answers something else.
+2. In a Web Worker, the browser draws a fresh ephemeral scalar from `crypto.getRandomValues`,
+   encrypts the choice to that key, bound to the poll and to the voter's address, and executes the
+   ballot circuit with noir_js (the circuit also checks the choice is in range). The result is
+   checked against an independent TypeScript encryption. By default the worker also proves the
+   ballot circuit with bb.js and verifies the proof, as a self-check of the build: the proof never
+   leaves the browser (`noirBallotProof: false` in `config.json` skips it).
+3. The voter's wallet sends `castBallot(governor, token, scope, abi.encode(ex, ey, c))`, 96 bytes.
+
+What leaves the browser for a Base ballot: the two reads above, and the static files of this site
+(the circuit `noir/ballot.json`, the 8,193-point slice of Aztec's Ignition CRS `noir/ballot-srs.json`
+that bb.js needs, and the noir_js and bb.js chunks), all from the same gateway that serves the
+page. **No relayer, key server or CDN is asked**: bb.js would by default fetch a 64 MB CRS from
+Aztec's CDN, and the app supplies the slice itself instead. Nothing is stored; the ephemeral scalar
+stays inside the worker.
+
+Trust model (design section 6, launch level **L0, single key**): the platform keeper holds the
+decryptor key. It can decrypt every ballot under that key, so it learns individual choices and
+the counts of outcome polls, which Zama hid from everyone. It **cannot** forge a result: the
+contract accepts a tally only with a proof (checked by the deployed `TallyVerifier`) that binds
+the key, every recorded ballot in order, the weights and the counting rules. A ballot copied by
+another address, or replayed into another poll, decrypts to nothing. If the keeper never posts,
+each governor's fallback applies (the epoch goes to the default cause after `tallyGrace`). Keys
+are rotated per period with `addKey` + `setDefaultKey` (an open poll keeps the key it pinned) and
+old keys are destroyed once their polls are tallied, which bounds a later key compromise to open
+polls. L1 (t-of-n custody) and L2 (MPC proving, where no operator sees a choice) need no contract
+change.
+
+Other limits: a lying RPC (or worker) could return a key the attacker controls; the poll-id check
+does not catch that, the pinned key comes only from the chain read. As with every other read, the
+mitigation is a trusted or second RPC (see Security below).
+
+Measured on an M3 laptop, bb.js WASM on 1 thread (a static gateway gives no SharedArrayBuffer):
+in headless Chrome on the static build (`test/fork/noir-browser.fork.test.ts`) a first ballot
+takes 1.1–1.6 s (executing the circuit 130–195 ms, proving 0.86–1.19 s with bb.js start-up,
+verifying 0.1 s) and later ones 0.9–1.3 s. The first ballot downloads 9.2 MB (4.8 MB gzipped) of
+same-site files with the self-check proof on, about 4.4 MB without it. A phone is several times
+slower; `noirBallotProof: false` leaves only the circuit execution.
 
 ### Your own RPC and the walk-away test
 
@@ -327,8 +395,10 @@ Status as of 2026-11-07. Gaps are listed with the change that would close each o
 | Chain reads via anon-rpc, per-account isolation, account reads fail closed | Met; direct mode (the user's own RPC, opt-in, labelled as not private) is the only exception |
 | No analytics, third-party fonts or WalletConnect relay | Met |
 | Optional private routing for indexer traffic | Met |
-| Ballot choices are hidden (Zama FHE scheme); voter and weight are public | Met; trust in Zama's threshold KMS. Interfold or a self-hosted scheme can replace it behind `IVotingScheme` |
-| Zama relayer sees the voter's IP and address when encrypting a ballot | Gap: documented; `zamaRelayerUrl` allows an operator proxy |
+| Ballot choices are hidden (Zama FHE scheme on Ethereum); voter and weight are public | Met; trust in Zama's threshold KMS |
+| Zama relayer sees the voter's IP and address when encrypting a ballot (Ethereum) | Gap: documented; `zamaRelayerUrl` allows an operator proxy |
+| Ballot choices are hidden from everyone but the decryptor key holder (Noir scheme on Base); results are proven | Partial at L0: the keeper's key can read choices (rotated, old keys destroyed); L1/L2 custody planned without a contract change |
+| A Base ballot contacts no relayer or CDN: two private reads and same-site static files | Met |
 | Transactions go through the wallet's RPC | Out of the app's control; documented above |
 | No indexer ALB access logs, so client IPs and request paths are never stored (enforced by an infra test). The per-IP rate limiter keeps IPs only in memory, briefly | Met |
 | Agent vault donors are named only on opt-in (`credit`); the indexer stores no address for the rest | Met; the donor address is public on chain regardless, documented above |

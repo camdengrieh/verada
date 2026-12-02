@@ -7,9 +7,9 @@ import { CauseIcon } from "./cause-icon";
 import { PriceChange } from "./price-change";
 import { DefaultLink, WASH_FILL, type LinkComponent } from "./shared";
 import { StockLogo } from "./stock-logo";
-import type { TokenSummary } from "./token-card";
+import { TokenStatusBadge, type TokenSummary } from "./token-card";
 
-export type TokenRowData = Pick<TokenSummary, "name" | "symbol" | "art" | "wash" | "change24h" | "quote" | "cause" | "marketCap" | "raised">;
+export type TokenRowData = Pick<TokenSummary, "name" | "symbol" | "art" | "wash" | "change24h" | "quote" | "cause" | "marketCap" | "raised" | "status">;
 
 export interface TokenRowProps extends Omit<ComponentProps<"article">, "children"> {
   token: TokenRowData;
@@ -71,6 +71,11 @@ export function TokenRow({ token: t, href, LinkComponent = DefaultLink, trailing
             </span>
           </span>
         </div>
+        {t.status ? (
+          <div className="flex">
+            <TokenStatusBadge status={t.status} />
+          </div>
+        ) : null}
         <div className="flex items-center gap-1.5 text-xs font-medium text-sage-ink @lg:hidden">
           <CauseIcon cause={t.cause} size={18} decorative />
           <span>

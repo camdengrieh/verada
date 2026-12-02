@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { readEnv } from "../src/env";
+import { getDeployment } from "@varada/sdk";
+import { chainIdOf, readEnv, votingSchemeKindOf } from "../src/env";
 
 const base = {
   PONDER_RPC_URL_1: "http://localhost:8545",
@@ -53,5 +54,70 @@ describe("readEnv", () => {
   });
   it("rejects a malformed address", () => {
     expect(() => readEnv({ ...base, FACTORY_ADDRESS: "0x12" })).toThrow(/FACTORY_ADDRESS/);
+  });
+  it("keeps Ethereum in env mode as before: chain 1, Zama, the mainnet chain key", () => {
+    const e = readEnv(base);
+    expect(e).toMatchObject({ chainId: 1, chainName: "mainnet", source: "env", votingSchemeKind: "zama", endaomentOrgDonations: true });
+    expect(e.ethGetLogsBlockRange).toBeUndefined();
+    expect(readEnv({ ...base, PONDER_RPC_URL_1: undefined, ETH_RPC_URL: "https://eth.example" }).rpcUrls).toEqual(["https://eth.example"]);
+  });
+  it("requires START_BLOCK once any address is set", () => {
+    expect(() => readEnv({ ...base, START_BLOCK: undefined })).toThrow(/START_BLOCK/);
+  });
+});
+
+describe("readEnv from the bundled deployment record", () => {
+  it("indexes Base with only CHAIN_ID and an RPC: Noir scheme, record addresses and deploy block", () => {
+    const rec = getDeployment(8453);
+    const e = readEnv({ CHAIN_ID: "8453", PONDER_RPC_URL_8453: "https://base.example" });
+    expect(e).toMatchObject({
+      chainId: 8453,
+      chainName: "base",
+      source: "record",
+      votingSchemeKind: "noir",
+      startBlock: 57393212,
+      factory: rec.factory,
+      votingScheme: "0x3371fD6226D48FdD7DC7fa51849386e9933861fF",
+      epochGovernor: "0x6c90abE8c1487c80d0FaF16305Be3589c358Aea6",
+      tokenRegistry: rec.profileRegistry,
+      curatorRegistry: rec.curatorRegistry,
+      rotationGovernor: "0x1dD9Ab1D7A989C49310ACFbe08b0FA33AF9967b5",
+      endaomentStartBlock: 57393212,
+    });
+  });
+  it("reads Ethereum's record as Zama", () => {
+    const e = readEnv({ PONDER_RPC_URL_1: "https://eth.example" });
+    expect(e).toMatchObject({ chainId: 1, source: "record", votingSchemeKind: "zama", startBlock: 26359850 });
+    expect(e.votingScheme).toBe(getDeployment(1).votingScheme);
+  });
+  it("takes the RPC of the chain, never another chain's", () => {
+    expect(() => readEnv({ CHAIN_ID: "8453", PONDER_RPC_URL_1: "https://eth.example" })).toThrow(/PONDER_RPC_URL_8453/);
+    expect(readEnv({ CHAIN_ID: "8453", BASE_RPC_URL: "https://a.example, https://b.example" }).rpcUrls).toHaveLength(2);
+  });
+  it("accepts a start block override, getLogs range, polling interval and the Endaoment switch", () => {
+    const e = readEnv({
+      CHAIN_ID: "8453",
+      PONDER_RPC_URL_8453: "https://base.example",
+      START_BLOCK: "58000000",
+      ETH_GET_LOGS_BLOCK_RANGE: "50000",
+      POLLING_INTERVAL_MS: "2000",
+      ENDAOMENT_ORG_DONATIONS: "off",
+    });
+    expect(e).toMatchObject({ startBlock: 58000000, ethGetLogsBlockRange: 50000, pollingInterval: 2000, endaomentOrgDonations: false });
+    expect(() => readEnv({ CHAIN_ID: "8453", BASE_RPC_URL: "https://b.example", ENDAOMENT_ORG_DONATIONS: "maybe" })).toThrow(/ENDAOMENT_ORG_DONATIONS/);
+    expect(() => readEnv({ CHAIN_ID: "8453", BASE_RPC_URL: "https://b.example", ETH_GET_LOGS_BLOCK_RANGE: "0" })).toThrow(/ETH_GET_LOGS_BLOCK_RANGE/);
+  });
+  it("rejects chains that are not production chains", () => {
+    expect(() => chainIdOf({ CHAIN_ID: "84532" })).toThrow(/CHAIN_ID/);
+    expect(() => chainIdOf({ CHAIN_ID: "base" })).toThrow(/CHAIN_ID/);
+    expect(chainIdOf({})).toBe(1);
+  });
+  it("derives the scheme kind from the record, a forced value, or the chain default", () => {
+    expect(votingSchemeKindOf({ CHAIN_ID: "8453" })).toBe("noir");
+    expect(votingSchemeKindOf({})).toBe("zama");
+    expect(votingSchemeKindOf({ VOTING_SCHEME_KIND: "noir" })).toBe("noir");
+    // Another scheme address than the record's: the chain default.
+    expect(votingSchemeKindOf({ CHAIN_ID: "8453", VOTING_SCHEME_ADDRESS: "0x0000000000000000000000000000000000000009" })).toBe("noir");
+    expect(() => votingSchemeKindOf({ VOTING_SCHEME_KIND: "fhe" })).toThrow(/VOTING_SCHEME_KIND/);
   });
 });

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   ballot,
+  ballotLog,
   ballotSizeCap,
   cause,
   causePoolAttribution,
@@ -80,7 +81,17 @@ import {
   onTextChanged,
   onTokenRegistered,
 } from "../src/handlers/registry";
-import { onBallotCast, onPollOpened, onTallyRequested, onTallySubmitted } from "../src/handlers/scheme";
+import {
+  onBallotCast,
+  onBallotCiphertext,
+  onNoirBallotCast,
+  onOutcomeRequested,
+  onOutcomeSubmitted,
+  onPollOpened,
+  onTallyBatchSubmitted,
+  onTallyRequested,
+  onTallySubmitted,
+} from "../src/handlers/scheme";
 import {
   onTakeoverCanceled,
   onTakeoverClosed,
@@ -144,6 +155,7 @@ const pkMap = () =>
       [tokenFocus, ["token"]],
       [poll, ["governor", "token", "scope"]],
       [ballot, ["ballotRef"]],
+      [ballotLog, ["id"]],
       [takeoverProposal, ["proposalId"]],
       [takeoverVote, ["voteRef"]],
       [takeoverToken, ["token"]],
@@ -808,8 +820,43 @@ describe("voting scheme", () => {
         openedAt: 100n,
         closedAt: 300n,
         finalAt: 400n,
+        outcomeOnly: false,
+        minWeight: null,
+        winner: null,
+        processed: 0,
       },
     ]);
+    expect(h.rows(ballotLog)).toHaveLength(0);
+  });
+
+  it("closes an outcome poll and stores only its winner", async () => {
+    await run(onPollOpened, { ...k, optionCount: 4 }, "p", block(1, 100), SCHEME);
+    await run(onOutcomeRequested, { ...k, minWeight: 5n }, "r", block(3, 300), SCHEME);
+    expect(h.rows(poll)[0]).toMatchObject({ closed: true, closedAt: 300n, outcomeOnly: true, minWeight: 5n, isFinal: false });
+    await run(onOutcomeSubmitted, { ...k, winner: 2 }, "s", block(4, 400), SCHEME);
+    expect(h.rows(poll)[0]).toMatchObject({ isFinal: true, winner: 2, finalAt: 400n, counts: null });
+  });
+
+  it("joins Noir ciphertexts to their ballots and tracks tally batches", async () => {
+    const noir = (fn: any, args: object, id: string, logIndex: number, t = tx) =>
+      fn({ event: { args, block: block(2, 200), transaction: t, id, log: { address: SCHEME, logIndex } }, context: h.context });
+    await run(onPollOpened, { ...k, optionCount: 3 }, "p", block(1, 100), SCHEME);
+    await noir(onNoirBallotCast, { ...k, voter: T2, weight: 40n, ballotRef: ref(1) }, "b1", 4);
+    await noir(onBallotCiphertext, { ...k, index: 0n, ex: 11n, ey: 12n, c: 13n }, "c1", 5);
+    // A second ballot in another transaction at the same log positions.
+    await noir(onNoirBallotCast, { ...k, voter: WETH, weight: 2n, ballotRef: ref(2) }, "b2", 4, tx2);
+    await noir(onBallotCiphertext, { ...k, index: 1n, ex: 21n, ey: 22n, c: 23n }, "c2", 5, tx2);
+    // A ciphertext without a BallotCast right before it is ignored.
+    await noir(onBallotCiphertext, { ...k, index: 9n, ex: 1n, ey: 1n, c: 1n }, "c3", 9, tx2);
+    const byRef = Object.fromEntries(h.rows(ballot).map((b) => [b.ballotRef as string, b]));
+    expect(byRef[ref(1)]).toMatchObject({ voter: T2, weight: 40n, ballotIndex: 0, ex: 11n, ey: 12n, c: 13n });
+    expect(byRef[ref(2)]).toMatchObject({ voter: WETH, ballotIndex: 1, ex: 21n, ey: 22n, c: 23n, txHash: tx2.hash });
+    expect(h.rows(poll)[0]).toMatchObject({ ballotCount: 2, processed: 0 });
+    await run(onTallyRequested, k, "r", block(3, 300), SCHEME);
+    await run(onTallyBatchSubmitted, { ...k, processed: 32 }, "t", block(4, 400), SCHEME);
+    expect(h.rows(poll)[0]).toMatchObject({ processed: 32, closed: true, isFinal: false });
+    await run(onTallySubmitted, { ...k, counts: [0n, 42n, 0n] }, "s", block(5, 500), SCHEME);
+    expect(h.rows(poll)[0]).toMatchObject({ isFinal: true, counts: [0n, 42n, 0n] });
   });
 
   it("ignores tally events for polls it never saw open", async () => {

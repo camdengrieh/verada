@@ -1,5 +1,6 @@
 import type { PublicClient } from "viem";
-import { DEFAULT_MAX_PRICE_IMPACT_PCT, SwapError, USDC, discoverPools, enumerateRoutes, pickBestQuote, routingNodes, WETH, type RoutingConfig, type SwapAsset } from "@varada/sdk";
+import { DEFAULT_MAX_PRICE_IMPACT_PCT, SwapError, discoverPools, enumerateRoutes, pickBestQuote, routingNodes, type RoutingConfig, type SwapAsset } from "@varada/sdk";
+import { appChain, appExternal, routingFor } from "../app-chain";
 
 export interface QuoteDepth {
   /** Trade size in USD that was quoted. */
@@ -16,8 +17,11 @@ export interface QuoteDepth {
  */
 export async function loadQuoteRouteDepth(chain: PublicClient, quote: SwapAsset, quoteUsd: number | null, sizeUsd = 10_000, routing: RoutingConfig = {}): Promise<QuoteDepth | null> {
   if (!quoteUsd || quoteUsd <= 0) return null;
-  const pools = await discoverPools(chain, routingNodes(routing, [quote.address, USDC.address]), routing);
-  const routes = enumerateRoutes(pools, quote.address, USDC.address, { weth: WETH.address });
+  const r: RoutingConfig = { ...routingFor(appChain().id), ...routing };
+  const { usdc: usdcAddress, weth } = appExternal();
+  const USDC: SwapAsset = { address: usdcAddress, symbol: "USDC", decimals: 6 };
+  const pools = await discoverPools(chain, routingNodes(r, [quote.address, USDC.address]), r);
+  const routes = enumerateRoutes(pools, quote.address, USDC.address, { weth });
   if (routes.length === 0) return null;
   const amount = BigInt(Math.floor((sizeUsd / quoteUsd) * 10 ** Math.min(quote.decimals, 12))) * 10n ** BigInt(Math.max(0, quote.decimals - 12));
   if (amount <= 0n) return null;
@@ -26,6 +30,7 @@ export async function loadQuoteRouteDepth(chain: PublicClient, quote: SwapAsset,
       tokenIn: quote,
       tokenOut: USDC,
       states: new Map(pools.map((p) => [p.poolId, p])),
+      env: r.env,
     });
     // pickBestQuote never throws for impact: the trade engine blocks a quote at this threshold (`price-impact`),
     // so a size at or past it is one the route cannot fill in the same sense.

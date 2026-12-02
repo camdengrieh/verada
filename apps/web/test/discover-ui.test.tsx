@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { platformTotals } from "@/lib/platform-stats";
+import { platformTotals, serverEthUsd } from "@/lib/platform-stats";
 import { activeFilterCount, fromFilterValue, toFilterValue } from "@/components/discover/filters";
 import { DEFAULT_STATE } from "@/lib/discover";
 
@@ -8,15 +8,30 @@ vi.mock("@/components/providers", () => ({ useAppConfig: () => ({ ensParentName:
 
 describe("platformTotals", () => {
   it("adds the weekly pools and the live cause share, in dollars", () => {
-    expect(platformTotals({ tokens: 24, causeFees: "48210000000", liveCauseShare: "6400000000", donations: 63, liveDonations: 12, causes: 20 })).toEqual({
+    expect(platformTotals({ tokens: 24, causeFees: "48210000000", liveCauseShare: "6400000000", eth: {}, donations: 63, liveDonations: 12, causes: 20 })).toEqual({
       raisedUsd: 54_610,
       tokens: 24,
       donations: 75,
       causes: 20,
     });
   });
-  it("works against an older indexer without live fields", () => {
-    expect(platformTotals({ tokens: 3, causeFees: "90000000", donations: 1, causes: 1 })).toMatchObject({ raisedUsd: 90, donations: 1 });
+  it("prices ETH-donation tokens in wei at the ETH price, never as USDC units", () => {
+    const stats = { tokens: 3, causeFees: "0", liveCauseShare: "0", eth: { causeFees: "0", liveCauseShare: "78839280000000000" }, donations: 0, causes: 1 };
+    expect(platformTotals(stats, 3000)?.raisedUsd).toBeCloseTo(236.52, 2);
+    expect(platformTotals(stats, null)?.raisedUsd).toBeNull();
+  });
+  it("falls back to the indexer's ETH price when the pool price is missing; the pool price wins", () => {
+    const stats = { tokens: 3, causeFees: "0", liveCauseShare: "0", eth: { causeFees: "0", liveCauseShare: "78839280000000000" }, donations: 0, causes: 1, ethUsd: 2000, ethUsdAt: 1_800_000_000 };
+    expect(platformTotals(stats, null)?.raisedUsd).toBeCloseTo(157.68, 2);
+    expect(platformTotals(stats, 3000)?.raisedUsd).toBeCloseTo(236.52, 2);
+    expect(serverEthUsd(stats)).toBe(2000);
+    expect(serverEthUsd({ ethUsd: null })).toBeNull();
+    expect(serverEthUsd({ ethUsd: "2000" })).toBeNull();
+    expect(serverEthUsd({ ethUsd: 0 })).toBeNull();
+    expect(serverEthUsd(undefined)).toBeNull();
+  });
+  it("hides the total against an older indexer whose sums mix USDC units and wei", () => {
+    expect(platformTotals({ tokens: 3, causeFees: "0", liveCauseShare: "78839280000000000", donations: 1, causes: 1 })).toMatchObject({ raisedUsd: null, donations: 1 });
   });
   it("is null when there is no stats object", () => {
     expect(platformTotals(undefined)).toBeNull();

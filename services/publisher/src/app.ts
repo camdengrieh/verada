@@ -8,6 +8,7 @@ import { canonicalJson, TokenMetadata } from "./metadata.js";
 import { corsMiddleware, methodGate, RateLimiter, rateLimitMiddleware } from "./security.js";
 import { sniffImage } from "./sniff.js";
 import { SwarmError, type SwarmClient } from "./swarm.js";
+import { mountZamaRelayer } from "./zama-relayer.js";
 
 export interface AppDeps {
   config: PublisherConfig;
@@ -18,6 +19,8 @@ export interface AppDeps {
   curators?: CuratorChain;
   /** Mainnet x402 facilitator; `/x402/*` is absent without it. */
   facilitator?: Omit<FacilitatorDeps, "log">;
+  /** Fetch used by the Zama relayer proxy (tests); global fetch otherwise. */
+  relayerFetch?: typeof fetch;
   log?: (level: "info" | "warn" | "error", msg: string, data?: Record<string, unknown>) => void;
 }
 
@@ -200,6 +203,17 @@ export function createApp(deps: AppDeps): Hono {
     log,
   });
   if (deps.facilitator) mountFacilitator(app, { ...deps.facilitator, log });
+  const zp = config.zamaProxy;
+  mountZamaRelayer(app, {
+    upstreamUrl: zp.upstreamUrl,
+    apiKey: zp.apiKey,
+    maxBodyBytes: zp.maxBodyBytes,
+    limiter: new RateLimiter(zp.rateRps, zp.rateBurst),
+    rateBurst: zp.rateBurst,
+    trustProxyHops: config.trustProxyHops,
+    fetch: deps.relayerFetch,
+    log,
+  });
 
   return app;
 }

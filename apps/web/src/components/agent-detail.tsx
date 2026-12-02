@@ -22,6 +22,7 @@ import { useVaultBalances } from "@/components/agents/vault-balances";
 import { useAppConfig, useDeps } from "@/components/providers";
 import { errorText, shortAddress } from "@/components/use-tx";
 import { getAgent, getAgentReport, getDonorBoard, regionReport, type AgentDetail as AgentInfo, type AgentReport, type DonorBoard } from "@/lib/agents";
+import { getPackReport, type PreviewReport } from "@/lib/report-pack";
 import { loadTokens } from "@/lib/data";
 import { agentGatewayUrl } from "@/lib/host";
 import { Markdown } from "@/lib/markdown";
@@ -73,6 +74,14 @@ export function AgentDetail({ label, region, root = "./" }: { label: string; reg
     enabled: Boolean(agent && epoch !== null),
     retry: false,
   });
+  // A published pack of curator reports stands in until the indexer has a real one for this cause.
+  const pack = useQuery({
+    queryKey: ["agent-pack-report", label, config.reportsPackRef ?? null],
+    queryFn: () => getPackReport(config, label),
+    enabled: Boolean(def && config.reportsPackRef && config.swarmGatewayUrl),
+    retry: false,
+  });
+  const preview = !report.data && !report.isLoading && !detail.isLoading ? (pack.data ?? null) : null;
   const donorBoard = useQuery({
     queryKey: ["agent-donors", label, region ?? null],
     queryFn: () => getDonorBoard(deps.indexer, label, { region }),
@@ -142,6 +151,20 @@ export function AgentDetail({ label, region, root = "./" }: { label: string; reg
       )}
       {detail.error && <p role="alert">Could not load agent: {errorText(detail.error)}</p>}
       {detail.data === null && <p role="alert">This agent is not registered yet.</p>}
+
+      {preview && def && (
+        <ReportSection
+          agent={{ label: def.ensLabel }}
+          report={preview}
+          loading={false}
+          error={null}
+          epoch={null}
+          region={focus?.slug}
+          root={root}
+          heading="Preview report"
+          notice="Pre-launch preview. This newsletter and its ranked charities were researched for launch but are not on chain yet, so nothing here is verified against a published root."
+        />
+      )}
 
       {agent && (
         <>
@@ -215,14 +238,19 @@ function ReportSection({
   epoch,
   region,
   root,
+  heading,
+  notice,
 }: {
-  agent: AgentInfo;
-  report: AgentReport | null;
+  agent: Pick<AgentInfo, "label">;
+  report: PreviewReport | null;
   loading: boolean;
   error: unknown;
   epoch: string | null;
   region?: string;
   root: string;
+  /** Replaces the default title (a preview has no epoch yet). */
+  heading?: string;
+  notice?: string;
 }) {
   const regions = useMemo(
     () => [...(report?.regions ?? [])].sort((a, b) => (REGION_ORDER.get(a.region) ?? 99) - (REGION_ORDER.get(b.region) ?? 99)),
@@ -230,8 +258,13 @@ function ReportSection({
   );
   return (
     <section aria-label="Report" className={SECTION}>
-      <h2 className={H2}>{epoch === null ? "Latest report" : `Report for epoch ${epoch}`}</h2>
-      {epoch === null && <p className="m-0 text-sm text-ink-soft">No report published yet.</p>}
+      <h2 className={H2}>{heading ?? (epoch === null ? "Latest report" : `Report for epoch ${epoch}`)}</h2>
+      {notice && (
+        <p role="note" className="m-0 rounded-xl bg-sand px-3 py-2 text-sm text-ink-soft">
+          {notice}
+        </p>
+      )}
+      {epoch === null && !report && <p className="m-0 text-sm text-ink-soft">No report published yet.</p>}
       {loading && (
         <div role="status" aria-label="Loading the report" className="grid grid-cols-1 gap-2">
           <Skeleton className="h-6 w-2/3" />
@@ -243,14 +276,14 @@ function ReportSection({
       {report && (
         <>
           {report.title && <h3 className="m-0 font-display text-xl font-semibold text-ink">{report.title}</h3>}
-          {report.generatedAt && <p className="m-0 text-sm text-ink-muted">Written {report.generatedAt}. Catalogue version {report.catalogVersion}.</p>}
+          {report.generatedAt && <p className="m-0 text-sm text-ink-muted">Written {report.generatedAt}.{heading ? "" : ` Catalogue version ${report.catalogVersion}.`}</p>}
           {/* Intro headings nest under the nearest rendered heading: the title's h3, or the section's h2 without a title. */}
           {report.intro && <Markdown source={report.intro} baseLevel={report.title ? 3 : 2} />}
           <RegionLinks label={agent.label} current={region} root={root} />
           {region ? (
-            <FocusedRegion report={report} region={region} label={agent.label} />
+            <FocusedRegion report={report} region={region} label={agent.label} preview={Boolean(heading)} />
           ) : (
-            <RegionTabs regions={regions} label={agent.label} epoch={report.epoch} root={root} />
+            <RegionTabs regions={regions} label={agent.label} epoch={report.epoch} root={root} preview={Boolean(heading)} />
           )}
         </>
       )}
@@ -285,14 +318,14 @@ function RegionLinks({ label, current, root }: { label: string; current?: string
   );
 }
 
-function FocusedRegion({ report, region, label }: { report: AgentReport; region: string; label: string }) {
+function FocusedRegion({ report, region, label, preview }: { report: PreviewReport; region: string; label: string; preview: boolean }) {
   const r = regionReport(report, region);
   if (!r) return <p className="m-0 text-sm text-ink-soft">The agent published nothing for {regionName(region)} this week.</p>;
-  return <AgentRegionView region={r} label={label} epoch={report.epoch} headingLevel={3} />;
+  return <AgentRegionView region={r} label={label} epoch={report.epoch} headingLevel={3} preview={preview} />;
 }
 
 /** One tab per region of the report (arrow keys, Home and End move between them). */
-function RegionTabs({ regions, label, epoch, root }: { regions: AgentReport["regions"]; label: string; epoch: string; root: string }) {
+function RegionTabs({ regions, label, epoch, root, preview }: { regions: AgentReport["regions"]; label: string; epoch: string; root: string; preview: boolean }) {
   const [selected, setSelected] = useState<string | null>(null);
   if (regions.length === 0) return <p className="m-0 text-sm text-ink-soft">This report has no regions.</p>;
   const value = regions.some((r) => r.region === selected) ? selected! : regions[0]!.region;
@@ -307,7 +340,7 @@ function RegionTabs({ regions, label, epoch, root }: { regions: AgentReport["reg
       </TabsList>
       {regions.map((r) => (
         <TabsContent key={r.region} value={r.region} className="grid grid-cols-1 gap-3 outline-none">
-          <AgentRegionView region={r} label={label} epoch={epoch} headingLevel={3} />
+          <AgentRegionView region={r} label={label} epoch={epoch} headingLevel={3} preview={preview} />
           <p className="m-0">
             <a href={agentHref(root, label, r.region)} className="inline-flex min-h-11 items-center font-semibold text-primary underline-offset-4 hover:underline">
               Open the {regionName(r.region)} page

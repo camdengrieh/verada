@@ -19,9 +19,6 @@ import { buildNameShards, SHARD_BITS, type NameShards } from "./names.js";
 import { CHAINS, resolveChainOrgIds, type AddressCache, type ChainOrgId } from "./addresses.js";
 import { rankOrg, type RankSignals } from "./rank.js";
 
-/** Chains Endaoment deploys orgs on. */
-export const ORG_CHAIN_IDS = [1, 10, 8453] as const;
-
 /** One chain of an org: its orgId there and the factory's CREATE2 address for it. */
 export type OrgChain = ChainOrgId;
 

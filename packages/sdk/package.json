@@ -8,10 +8,18 @@
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
-    "./abis": "./src/abis/index.ts"
+    "./abis": "./src/abis/index.ts",
+    "./noir": "./src/noir/index.ts",
+    "./noir/prover": "./src/noir/prover.ts",
+    "./noir/native": "./src/noir/native.ts",
+    "./noir/circuits/ballot.json": "./circuits/ballot.json",
+    "./noir/circuits/tally.json": "./circuits/tally.json"
   },
   "scripts": {
     "gen:abis": "node scripts/gen-abis.mjs",
+    "gen:deployments": "node scripts/gen-deployments.mjs",
+    "gen:circuits": "node scripts/gen-circuits.mjs",
+    "gen:poseidon2": "node scripts/gen-poseidon2.mjs",
     "gen:fixture": "UPDATE_FIXTURES=1 vitest run test/ballot-fixture.test.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p tsconfig.json"
@@ -19,7 +27,21 @@
   "dependencies": {
     "viem": "^2.21.0"
   },
+  "peerDependencies": {
+    "@aztec/bb.js": "5.0.0-nightly.20260324",
+    "@noir-lang/noir_js": "1.0.0-beta.20"
+  },
+  "peerDependenciesMeta": {
+    "@aztec/bb.js": {
+      "optional": true
+    },
+    "@noir-lang/noir_js": {
+      "optional": true
+    }
+  },
   "devDependencies": {
+    "@aztec/bb.js": "5.0.0-nightly.20260324",
+    "@noir-lang/noir_js": "1.0.0-beta.20",
     "@types/node": "^20.14.0",
     "typescript": "^5.6.0",
     "vitest": "^2.1.0"

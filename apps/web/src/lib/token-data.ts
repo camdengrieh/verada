@@ -32,6 +32,14 @@ export function usdcToUsd(amount: bigint, unit: DonationUnit = USDC_UNIT): numbe
   return (Number(amount / d) + Number(amount % d) / Number(d)) * unit.usd;
 }
 
+/**
+ * Credited to causes but not paid out yet: a weekly pool's deposits minus its donations, or a live
+ * vault's cause share minus its donations. Never negative (a donation can round above its credits).
+ */
+export function waitingToGoOut(credited: bigint, donated: bigint): bigint {
+  return credited > donated ? credited - donated : 0n;
+}
+
 /* ---------- cause names ---------- */
 
 /** The library's cause name for a catalogue category slug (`disaster-relief` is `disaster`); `other` when unknown. */
@@ -229,7 +237,7 @@ export function buildImpact(
       .map(([id, v]) => ({ id, name: v.name, cause: v.cause, raised: v.amount, moved: 0 })),
     timeline: sorted.map((r) => {
       const m = meta(r.causeId.toLowerCase());
-      return { id: r.id, org: m.name, amount: usdcToUsd(r.amount, unit), cause: m.cause, at: r.timestamp * 1000, coin: `$${symbol}`, via: r.via, txHref: r.txHash ? txUrl(r.txHash) : undefined };
+      return { id: r.id, org: m.name, amount: usdcToUsd(r.amount, unit), cause: m.cause, at: r.timestamp * 1000, coin: `$${symbol}`, via: r.via, txHref: r.txHash ? txUrl(r.txHash) || undefined : undefined };
     }),
   };
 }

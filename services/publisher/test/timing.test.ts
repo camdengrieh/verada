@@ -50,6 +50,16 @@ describe("checkTiming", () => {
     expect(whole.warnings[0]!.data).toMatchObject({ secondsBeforeVotingOpens: 2700 });
   });
 
+  it("warns when the backoff cap leaves few retries inside tallyGrace", () => {
+    const t = timing(45n * MIN, 15n * MIN, { tallyGrace: 2n * 3_600n, settleGrace: 20n * MIN });
+    expect(checkTiming(t, { intervalSeconds: 120, lookbackEpochs: 8, backoffMaxSeconds: 600 }).warnings).toEqual([]);
+    const r = checkTiming(t, { intervalSeconds: 120, lookbackEpochs: 8, backoffMaxSeconds: 6 * 3_600 });
+    expect(r.warnings).toHaveLength(1);
+    expect(r.warnings[0]!.msg).toMatch(/KEEPER_BACKOFF_MAX_SECONDS/);
+    expect(r.warnings[0]!.data).toMatchObject({ backoffMaxSeconds: 21_600, tallyGraceSeconds: 7_200, recommendedMaxSeconds: 1_800 });
+    expect(r.key).not.toBe(checkTiming(t, { intervalSeconds: 120, lookbackEpochs: 8, backoffMaxSeconds: 600 }).key);
+  });
+
   it("keys warnings by the settings they depend on", () => {
     const a = checkTiming(timing(2700n, 900n), { intervalSeconds: 300, lookbackEpochs: 4 });
     const b = checkTiming(timing(2700n, 900n), { intervalSeconds: 300, lookbackEpochs: 4 });
